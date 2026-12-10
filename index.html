@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Detector de Ciclo por Sonido - v0.1</title>
+  <style>
+    :root {
+      --bg: #121417;
+      --card: #1e2229;
+      --accent: #00e676;
+      --warn: #ffab00;
+      --danger: #ff5252;
+      --text: #eceff1;
+      --muted: #90a4ae;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; gap: 14px; max-width: 500px; margin-inline: auto;
+    }
+    h1 { font-size: 1.2rem; margin: 0; text-align: center; color: var(--accent); }
+    .card {
+      background: var(--card); border-radius: 12px; padding: 16px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+    }
+    .big-timer {
+      font-size: 3.4rem; font-weight: 800; text-align: center;
+      font-variant-numeric: tabular-nums; margin: 8px 0;
+    }
+    .sub-stats {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: center;
+    }
+    .stat-box { background: #15181d; padding: 10px; border-radius: 8px; }
+    .stat-val { font-size: 1.4rem; font-weight: 700; color: var(--accent); }
+    .stat-lbl { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; }
+    
+    /* Barra de nivel de audio y umbral */
+    .meter-container {
+      position: relative; height: 32px; background: #0d0f12;
+      border-radius: 8px; overflow: hidden; margin: 12px 0; border: 1px solid #333;
+    }
+    .meter-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, #00e676, #ffab00, #ff5252);
+      transition: width 0.04s linear;
+    }
+    .threshold-line {
+      position: absolute; top: 0; bottom: 0; width: 3px;
+      background: #ffffff; box-shadow: 0 0 6px #fff; z-index: 2;
+    }
+
+    .control-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .control-header { display: flex; justify-content: space-between; font-size: 0.9rem; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); height: 24px; }
+
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    button {
+      padding: 14px; border: none; border-radius: 10px; font-size: 1rem;
+      font-weight: 700; cursor: pointer; text-transform: uppercase;
+    }
+    #btnStart { background: var(--accent); color: #000; }
+    #btnStart.active { background: var(--danger); color: #fff; }
+    #btnReset { background: #37474f; color: #fff; }
+
+    .flash { animation: flashBg 0.35s ease-out; }
+    @keyframes flashBg {
+      0% { background-color: rgba(0, 230, 118, 0.45); }
+      100% { background-color: var(--card); }
+    }
+    .log-list {
+      max-height: 130px; overflow-y: auto; font-size: 0.85rem;
+      color: var(--muted); display: flex; flex-direction: column-reverse; gap: 4px;
+    }
+    .log-item { display: flex; justify-content: space-between; border-bottom: 1px solid #2a2f38; padding: 3px 0; }
+  </style>
+</head>
+<body>
+
+  <h1>🎙️ Monitor Acústico de Ciclo (v0.1)</h1>
+
+  <!-- Pantalla Principal -->
+  <div class="card" id="mainCard">
+    <div class="stat-lbl" style="text-align:center;">Último Ciclo Detectado</div>
+    <div class="big-timer" id="lastCycle">0.00 <span style="font-size:1.2rem;">s</span></div>
+    
+    <div class="sub-stats">
+      <div class="stat-box">
+        <div class="stat-val" id="cycleCount">0</div>
+        <div class="stat-lbl">Ciclos / Golpes</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val" id="avgCycle">0.00 s</div>
+        <div class="stat-lbl">Promedio</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Visualizador y Calibración -->
+  <div class="card">
+    <div class="control-header">
+      <span>Nivel de Sonido vs Umbral</span>
+      <span id="statusBadge" style="color: var(--muted);">Detenido</span>
+    </div>
+    
+    <div class="meter-container">
+      <div class="meter-fill" id="meterFill"></div>
+      <div class="threshold-line" id="thresholdLine" style="left: 60%;"></div>
+    </div>
+
+    <div class="control-group">
+      <div class="control-header">
+        <label for="thresholdRange">Sensibilidad (Umbral de golpe)</label>
+        <strong id="thresholdVal">60%</strong>
+      </div>
+      <input type="range" id="thresholdRange" min="5" max="98" value="60">
+    </div>
+
+    <div class="control-group" style="margin-bottom:0;">
+      <div class="control-header">
+        <label for="cooldownRange">Tiempo Muerto (Ignorar rebotes)</label>
+        <strong id="cooldownVal">3.0 s</strong>
+      </div>
+      <input type="range" id="cooldownRange" min="0.5" max="30" step="0.5" value="3.0">
+    </div>
+  </div>
+
+  <!-- Controles -->
+  <div class="btn-row">
+    <button id="btnStart">Iniciar Escucha</button>
+    <button id="btnReset">Reiniciar</button>
+  </div>
+
+  <!-- Historial rápido -->
+  <div class="card">
+    <div class="stat-lbl" style="margin-bottom:6px;">Historial reciente</div>
+    <div class="log-list" id="logList"></div>
+  </div>
+
+<script>
+  let audioCtx, analyser, microphone, dataArray;
+  let isRunning = false;
+  let animId;
+  let wakeLock = null;
+
+  // Variables de medición
+  let lastHitTime = 0;
+  let cycleCount = 0;
+  let cyclesHistory = [];
+
+  // Elementos DOM
+  const btnStart = document.getElementById('btnStart');
+  const btnReset = document.getElementById('btnReset');
+  const meterFill = document.getElementById('meterFill');
+  const thresholdLine = document.getElementById('thresholdLine');
+  const thresholdRange = document.getElementById('thresholdRange');
+  const thresholdVal = document.getElementById('thresholdVal');
+  const cooldownRange = document.getElementById('cooldownRange');
+  const cooldownVal = document.getElementById('cooldownVal');
+  const lastCycleEl = document.getElementById('lastCycle');
+  const cycleCountEl = document.getElementById('cycleCount');
+  const avgCycleEl = document.getElementById('avgCycle');
+  const statusBadge = document.getElementById('statusBadge');
+  const mainCard = document.getElementById('mainCard');
+  const logList = document.getElementById('logList');
+
+  // Actualizar controles visuales
+  thresholdRange.addEventListener('input', () => {
+    const v = thresholdRange.value;
+    thresholdVal.textContent = v + '%';
+    thresholdLine.style.left = v + '%';
+  });
+
+  cooldownRange.addEventListener('input', () => {
+    cooldownVal.textContent = parseFloat(cooldownRange.value).toFixed(1) + ' s';
+  });
+
+  btnStart.addEventListener('click', async () => {
+    if (!isRunning) {
+      await startAudio();
+    } else {
+      stopAudio();
+    }
+  });
+
+  btnReset.addEventListener('click', () => {
+    lastHitTime = 0;
+    cycleCount = 0;
+    cyclesHistory = [];
+    lastCycleEl.innerHTML = '0.00 <span style="font-size:1.2rem;">s</span>';
+    cycleCountEl.textContent = '0';
+    avgCycleEl.textContent = '0.00 s';
+    logList.innerHTML = '';
+  });
+
+  async function startAudio() {
+    try {
+      // Desactivar filtros de voz ayuda a captar golpes mecánicos reales
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.1; // Respuesta muy rápida a golpes
+
+      microphone = audioCtx.createMediaStreamSource(stream);
+      microphone.connect(analyser);
+
+      dataArray = new Uint8Array(analyser.frequencyBinCount);
+      isRunning = true;
+      btnStart.textContent = 'Detener';
+      btnStart.classList.add('active');
+      statusBadge.textContent = 'Escuchando...';
+      statusBadge.style.color = 'var(--accent)';
+
+      requestWakeLock();
+      detectLoop();
+    } catch (err) {
+      alert('No se pudo acceder al micrófono. Revisa permisos o abre el archivo desde localhost/HTTPS.\nError: ' + err.message);
+    }
+  }
+
+  function stopAudio() {
+    isRunning = false;
+    cancelAnimationFrame(animId);
+    if (audioCtx) audioCtx.close();
+    btnStart.textContent = 'Iniciar Escucha';
+    btnStart.classList.remove('active');
+    statusBadge.textContent = 'Detenido';
+    statusBadge.style.color = 'var(--muted)';
+    meterFill.style.width = '0%';
+    if (wakeLock) wakeLock.release();
+  }
+
+  function detectLoop() {
+    if (!isRunning) return;
+
+    analyser.getByteTimeDomainData(dataArray);
+
+    // Calcular pico máximo en el bloque actual (mejor que RMS para golpes secos)
+    let maxPeak = 0;
+    for (let i = 0; i < dataArray.length; i++) {
+      const amplitude = Math.abs(dataArray[i] - 128) / 128; // Normalizado 0 a 1
+      if (amplitude > maxPeak) maxPeak = amplitude;
+    }
+
+    const levelPercent = Math.min(100, Math.round(maxPeak * 100));
+    meterFill.style.width = levelPercent + '%';
+
+    const threshold = parseInt(thresholdRange.value, 10);
+    const cooldownMs = parseFloat(cooldownRange.value) * 1000;
+    const now = performance.now();
+
+    // Verificar si estamos en tiempo muerto
+    const inCooldown = (lastHitTime > 0) && ((now - lastHitTime) < cooldownMs);
+    
+    if (inCooldown) {
+      statusBadge.textContent = 'Tiempo muerto...';
+      statusBadge.style.color = 'var(--warn)';
+    } else {
+      statusBadge.textContent = 'Esperando golpe';
+      statusBadge.style.color = 'var(--accent)';
+    }
+
+    // Detección del golpe
+    if (!inCooldown && levelPercent >= threshold) {
+      registerHit(now, levelPercent);
+    }
+
+    animId = requestAnimationFrame(detectLoop);
+  }
+
+  function registerHit(now, intensity) {
+    // Efecto visual
+    mainCard.classList.remove('flash');
+    void mainCard.offsetWidth; // Reiniciar animación
+    mainCard.classList.add('flash');
+
+    if (lastHitTime > 0) {
+      const cycleSeconds = (now - lastHitTime) / 1000;
+      cyclesHistory.push(cycleSeconds);
+      cycleCount++;
+
+      lastCycleEl.innerHTML = `${cycleSeconds.toFixed(2)} <span style="font-size:1.2rem;">s</span>`;
+      cycleCountEl.textContent = cycleCount;
+
+      const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
+      avgCycleEl.textContent = avg.toFixed(2) + ' s';
+
+      // Agregar al historial
+      const item = document.createElement('div');
+      item.className = 'log-item';
+      item.innerHTML = `<span>#${cycleCount} (Golpe: ${intensity}%)</span><strong>${cycleSeconds.toFixed(2)} s</strong>`;
+      logList.appendChild(item);
+    } else {
+      statusBadge.textContent = '¡Primer golpe fijado!';
+    }
+
+    lastHitTime = now;
+  }
+
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) {}
+  }
+</script>
+</body>
+</html>
