@@ -1,10 +1,9 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Monitor de Ciclo por Cierre - v0.6</title>
+  <title>Monitor de Ciclo por Cierre - v0.7</title>
   <style>
     :root {
       --bg: #121417;
@@ -44,31 +43,40 @@
     .stat-lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
 
     .meter-container {
-      position: relative; height: 34px; background: #0d0f12;
+      position: relative; height: 36px; background: #0d0f12;
       border-radius: 8px; overflow: hidden; margin: 10px 0; border: 1px solid #333;
+      cursor: pointer;
     }
     .meter-fill {
       height: 100%; width: 0%;
       background: linear-gradient(90deg, #00e676, #ffab00, #ff5252);
       transition: width 0.03s linear;
     }
+    /* Marcador que sube con el máximo alcanzado */
+    .max-marker {
+      position: absolute; top: 0; bottom: 0; width: 3px;
+      background: var(--blue); box-shadow: 0 0 8px var(--blue); z-index: 2;
+      transition: left 0.05s linear;
+    }
+    /* Umbral manual de disparo */
     .threshold-line {
       position: absolute; top: 0; bottom: 0; width: 3px;
       background: #ffffff; box-shadow: 0 0 6px #fff; z-index: 3;
     }
 
     .control-group { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-    .control-header { display: flex; justify-content: space-between; font-size: 0.85rem; gap: 8px; }
+    .control-header { display: flex; justify-content: space-between; font-size: 0.85rem; gap: 8px; flex-wrap: wrap; }
     input[type="range"] { width: 100%; accent-color: var(--accent); height: 22px; }
 
     .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     button {
-      padding: 13px 10px; border: none; border-radius: 10px; font-size: 0.9rem;
+      padding: 13px 10px; border: none; border-radius: 10px; font-size: 0.88rem;
       font-weight: 700; cursor: pointer; text-transform: uppercase;
     }
     #btnStart { background: var(--accent); color: #000; }
     #btnStart.active { background: var(--danger); color: #fff; }
-    #btnReset { background: #37474f; color: #fff; }
+    #btnClearPeak { background: var(--blue); color: #000; }
+    #btnReset { background: #37474f; color: #fff; grid-column: span 2; }
 
     .pause-banner {
       background: rgba(255, 171, 0, 0.16); border: 1px solid var(--warn);
@@ -96,7 +104,7 @@
 </head>
 <body>
 
-  <h1>🔨 Ciclo por Cierre (v0.6)</h1>
+  <h1>🔨 Ciclo por Cierre (v0.7)</h1>
 
   <div class="pause-banner" id="pauseBanner">
     ⏸️ PAUSA DETECTADA (≥ 5 ciclos sin cierre) — No afecta el promedio de ciclo
@@ -124,21 +132,22 @@
     </div>
   </div>
 
-  <!-- Medidor y Marcador Manual -->
+  <!-- Medidor con Marcador de Máximo Ascendente -->
   <div class="card">
     <div class="control-header">
-      <span>Vibración: <strong id="liveVibText" style="color:var(--accent);">0%</strong></span>
+      <span>Actual: <strong id="liveVibText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
       <span id="statusBadge" style="color: var(--muted);">Detenido</span>
     </div>
 
-    <div class="meter-container">
+    <div class="meter-container" id="meterContainer" title="Toca para limpiar marcador máximo">
       <div class="meter-fill" id="meterFill"></div>
+      <div class="max-marker" id="maxMarker" style="left: 0%;"></div>
       <div class="threshold-line" id="thresholdLine" style="left: 32%;"></div>
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <label for="thresholdRange">Umbral de Cierre (Escala 0–250%)</label>
+        <label for="thresholdRange">Umbral de Cierre (Línea blanca · 0–250%)</label>
         <strong id="thresholdVal">80%</strong>
       </div>
       <input type="range" id="thresholdRange" min="10" max="250" step="5" value="80">
@@ -156,6 +165,7 @@
   <!-- Botones -->
   <div class="btn-grid">
     <button id="btnStart">Iniciar Sensor</button>
+    <button id="btnClearPeak">Limpiar Marcador Máx</button>
     <button id="btnReset">Reiniciar Todo</button>
   </div>
 
@@ -172,7 +182,7 @@
   </div>
 
 <script>
-  const MAX_SCALE = 250; // Escala máxima de la barra para que golpes fuertes no saturen en 100%
+  const MAX_SCALE = 250;
 
   let isRunning = false;
   let wakeLock = null;
@@ -180,6 +190,9 @@
 
   let prevAccel = { x: 0, y: 0, z: 0 };
   let hasPrevAccel = false;
+
+  // Marcador de máximo alcanzado a medida que sube
+  let recordedMaxPeak = 0;
 
   let lastClosePerfTime = 0;
   let lastCloseWallTime = null;
@@ -189,14 +202,18 @@
   let pausesHistory = [];
 
   const btnStart = document.getElementById('btnStart');
+  const btnClearPeak = document.getElementById('btnClearPeak');
   const btnReset = document.getElementById('btnReset');
+  const meterContainer = document.getElementById('meterContainer');
   const meterFill = document.getElementById('meterFill');
+  const maxMarker = document.getElementById('maxMarker');
   const thresholdLine = document.getElementById('thresholdLine');
   const thresholdRange = document.getElementById('thresholdRange');
   const thresholdVal = document.getElementById('thresholdVal');
   const cooldownRange = document.getElementById('cooldownRange');
   const cooldownVal = document.getElementById('cooldownVal');
   const liveVibText = document.getElementById('liveVibText');
+  const maxPeakText = document.getElementById('maxPeakText');
   const statusBadge = document.getElementById('statusBadge');
   const pauseBanner = document.getElementById('pauseBanner');
   const mainCard = document.getElementById('mainCard');
@@ -215,13 +232,21 @@
     thresholdLine.style.left = posPercent + '%';
   }
 
+  function clearPeakMarker() {
+    recordedMaxPeak = 0;
+    maxPeakText.textContent = '0%';
+    maxMarker.style.left = '0%';
+  }
+
   updateThresholdMarker();
 
   thresholdRange.addEventListener('input', updateThresholdMarker);
-
   cooldownRange.addEventListener('input', () => {
     cooldownVal.textContent = parseFloat(cooldownRange.value).toFixed(1) + ' s';
   });
+
+  btnClearPeak.addEventListener('click', clearPeakMarker);
+  meterContainer.addEventListener('click', clearPeakMarker);
 
   btnStart.addEventListener('click', async () => {
     if (!isRunning) await startSensor();
@@ -257,6 +282,7 @@
     cycleCount = 0;
     cyclesHistory = [];
     pausesHistory = [];
+    clearPeakMarker();
 
     lastCycleEl.innerHTML = '0.00 <span style="font-size:1.2rem;">s</span>';
     liveCycleElapsedEl.textContent = 'En espera del primer cierre...';
@@ -343,6 +369,13 @@
 
     meterFill.style.width = barPercent + '%';
     liveVibText.textContent = vibValue + '%';
+
+    // Ir subiendo el marcador azul a medida que supera el máximo previo
+    if (vibValue > recordedMaxPeak) {
+      recordedMaxPeak = vibValue;
+      maxPeakText.textContent = recordedMaxPeak + '%';
+      maxMarker.style.left = Math.min(100, (recordedMaxPeak / MAX_SCALE) * 100) + '%';
+    }
 
     const threshold = parseInt(thresholdRange.value, 10);
     const nowPerf = performance.now();
