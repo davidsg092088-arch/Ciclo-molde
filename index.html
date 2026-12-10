@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Monitor de Ciclo por Vibración - v0.4</title>
+  <title>Monitor de Ciclo por Cierre - v0.5</title>
   <style>
     :root {
       --bg: #121417;
@@ -12,13 +12,14 @@
       --blue: #29b6f6;
       --warn: #ffab00;
       --danger: #ff5252;
+      --purple: #ce93d8;
       --text: #eceff1;
       --muted: #90a4ae;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body {
       margin: 0; padding: 14px; background: var(--bg); color: var(--text);
-      display: flex; flex-direction: column; gap: 12px; max-width: 500px; margin-inline: auto;
+      display: flex; flex-direction: column; gap: 12px; max-width: 520px; margin-inline: auto;
     }
     h1 { font-size: 1.15rem; margin: 0; text-align: center; color: var(--accent); }
     .card {
@@ -29,25 +30,18 @@
       font-size: 3.2rem; font-weight: 800; text-align: center;
       font-variant-numeric: tabular-nums; margin: 4px 0;
     }
-    .hit-steps {
-      display: flex; justify-content: center; gap: 12px; margin: 8px 0 12px;
+    .live-elapsed {
+      text-align: center; font-size: 0.85rem; color: var(--muted); margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
     }
-    .step-pill {
-      padding: 6px 14px; border-radius: 20px; font-size: 0.8rem; font-weight: 700;
-      background: #15181d; color: var(--muted); border: 1px solid #333;
-      transition: all 0.2s;
-    }
-    .step-pill.active {
-      background: rgba(0, 230, 118, 0.2); color: var(--accent);
-      border-color: var(--accent); box-shadow: 0 0 8px rgba(0,230,118,0.3);
-    }
-
     .sub-stats {
-      display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; text-align: center;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center;
     }
     .stat-box { background: #15181d; padding: 8px 4px; border-radius: 8px; }
-    .stat-val { font-size: 1.2rem; font-weight: 700; color: var(--accent); }
-    .stat-lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-size: 1.18rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .stat-val.blue { color: var(--blue); }
+    .stat-val.warn { color: var(--warn); }
+    .stat-lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
 
     .meter-container {
       position: relative; height: 34px; background: #0d0f12;
@@ -62,84 +56,86 @@
       position: absolute; top: 0; bottom: 0; width: 3px;
       background: #ffffff; box-shadow: 0 0 6px #fff; z-index: 3;
     }
-    .noise-floor-line {
+    .peak-line {
       position: absolute; top: 0; bottom: 0; width: 2px;
-      background: var(--blue); z-index: 2; opacity: 0.85;
+      background: var(--blue); z-index: 2;
     }
 
     .control-group { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-    .control-header { display: flex; justify-content: space-between; font-size: 0.85rem; }
+    .control-header { display: flex; justify-content: space-between; font-size: 0.85rem; gap: 8px; }
     input[type="range"] { width: 100%; accent-color: var(--accent); height: 22px; }
 
     .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     button {
-      padding: 13px 10px; border: none; border-radius: 10px; font-size: 0.9rem;
+      padding: 13px 10px; border: none; border-radius: 10px; font-size: 0.88rem;
       font-weight: 700; cursor: pointer; text-transform: uppercase;
     }
     #btnStart { background: var(--accent); color: #000; grid-column: span 2; }
     #btnStart.active { background: var(--danger); color: #fff; }
-    #btnTrain { background: var(--blue); color: #000; }
-    #btnTrain:disabled { background: #263238; color: #607d8b; cursor: not-allowed; }
-    #btnTrain.training { background: var(--warn); color: #000; }
+    #btnCapture { background: var(--blue); color: #000; }
+    #btnCapture:disabled { background: #263238; color: #607d8b; cursor: not-allowed; }
+    #btnCapture.capturing { background: var(--warn); color: #000; }
     #btnReset { background: #37474f; color: #fff; }
 
-    .train-box {
+    .info-box {
       background: #15181d; border-radius: 8px; padding: 10px; margin-top: 8px;
-      font-size: 0.82rem; color: var(--muted); display: none;
+      font-size: 0.8rem; color: var(--muted); line-height: 1.4;
     }
-    .train-box.visible { display: block; }
-    .tip-note { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    .pause-banner {
+      background: rgba(255, 171, 0, 0.16); border: 1px solid var(--warn);
+      color: var(--warn); border-radius: 8px; padding: 8px 10px;
+      font-size: 0.82rem; font-weight: 700; text-align: center; display: none;
+    }
+    .pause-banner.active { display: block; }
 
     .flash { animation: flashBg 0.35s ease-out; }
     @keyframes flashBg {
       0% { background-color: rgba(0, 230, 118, 0.45); }
       100% { background-color: var(--card); }
     }
-    .flash-hit1 { animation: flashHit1 0.3s ease-out; }
-    @keyframes flashHit1 {
-      0% { background-color: rgba(41, 182, 246, 0.35); }
-      100% { background-color: var(--card); }
-    }
 
-    .log-list {
-      max-height: 135px; overflow-y: auto; font-size: 0.82rem;
+    .list-box {
+      max-height: 130px; overflow-y: auto; font-size: 0.82rem;
       color: var(--muted); display: flex; flex-direction: column-reverse; gap: 4px;
     }
-    .log-item {
-      display: flex; justify-content: space-between;
+    .list-item {
+      display: flex; justify-content: space-between; gap: 8px;
       border-bottom: 1px solid #2a2f38; padding: 4px 0;
     }
+    .pause-item { color: var(--warn); }
   </style>
 </head>
 <body>
 
-  <h1>📳 Monitor por Vibración (v0.4)</h1>
+  <h1>🔨 Ciclo por Cierre (v0.5)</h1>
 
+  <div class="pause-banner" id="pauseBanner">
+    ⏸️ PAUSA DETECTADA (≥ 5 ciclos sin cierre) — No afecta el promedio de ciclo
+  </div>
+
+  <!-- Pantalla Principal -->
   <div class="card" id="mainCard">
-    <div class="stat-lbl" style="text-align:center;">Tiempo de Ciclo Completo</div>
+    <div class="stat-lbl" style="text-align:center;">Último Ciclo (Cierre → Cierre)</div>
     <div class="big-timer" id="lastCycle">0.00 <span style="font-size:1.2rem;">s</span></div>
-
-    <div class="hit-steps">
-      <div class="step-pill" id="pillHit1">1. Cierre</div>
-      <div class="step-pill" id="pillHit2">2. Apertura</div>
-    </div>
+    <div class="live-elapsed" id="liveCycleElapsed">En espera del primer cierre...</div>
 
     <div class="sub-stats">
       <div class="stat-box">
         <div class="stat-val" id="cycleCount">0</div>
-        <div class="stat-lbl">Ciclos</div>
+        <div class="stat-lbl">Piezas / Ciclos</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val" id="avgCycle">0.00 s</div>
-        <div class="stat-lbl">Promedio</div>
+        <div class="stat-val blue" id="avgCycle">0.00 s</div>
+        <div class="stat-lbl">Promedio Ciclo</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val" id="subInterval">--</div>
-        <div class="stat-lbl">Cierre→Apert.</div>
+        <div class="stat-val warn" id="pcsPerHour">0</div>
+        <div class="stat-lbl">Piezas / Hora</div>
       </div>
     </div>
   </div>
 
+  <!-- Medidor de Cierre y Umbral (-20%) -->
   <div class="card">
     <div class="control-header">
       <span>Vibración: <strong id="liveVibText" style="color:var(--accent);">0%</strong></span>
@@ -148,13 +144,13 @@
 
     <div class="meter-container">
       <div class="meter-fill" id="meterFill"></div>
-      <div class="noise-floor-line" id="noiseFloorLine" style="left: 0%;"></div>
-      <div class="threshold-line" id="thresholdLine" style="left: 50%;"></div>
+      <div class="peak-line" id="peakLine" style="left: 0%;" title="Máximo capturado"></div>
+      <div class="threshold-line" id="thresholdLine" style="left: 50%;" title="Umbral (-20%)"></div>
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <label for="thresholdRange">Umbral de Vibración (Línea blanca)</label>
+        <label for="thresholdRange">Umbral de Cierre (Línea blanca)</label>
         <strong id="thresholdVal">50%</strong>
       </div>
       <input type="range" id="thresholdRange" min="5" max="98" value="50">
@@ -162,70 +158,85 @@
 
     <div class="control-group" style="margin-bottom:0;">
       <div class="control-header">
-        <label for="cooldownRange">Anti-rebote entre golpes</label>
-        <strong id="cooldownVal">0.8 s</strong>
+        <label for="cooldownRange">Anti-rebote del golpe (s)</label>
+        <strong id="cooldownVal">1.5 s</strong>
       </div>
-      <input type="range" id="cooldownRange" min="0.2" max="5.0" step="0.1" value="0.8">
+      <input type="range" id="cooldownRange" min="0.3" max="6.0" step="0.1" value="1.5">
     </div>
 
-    <div class="tip-note">💡 Apoya el celular firme sobre la máquina o estructura del molde (no en la mano).</div>
-    <div class="train-box" id="trainBox"></div>
+    <div class="info-box" id="captureInfo">
+      • <strong>Medidor de cierre:</strong> Pulsa <strong>Capturar Cierre</strong>, espera 1 cierre del molde y tomará su pico máximo bajándolo <strong>20%</strong>.<br>
+      • <strong>Pausas:</strong> Si el tiempo entre cierres supera <strong>5× el promedio</strong>, se registra en el log de pausas sin dañar el promedio.
+    </div>
   </div>
 
+  <!-- Botones -->
   <div class="btn-grid">
     <button id="btnStart">1. Iniciar Sensor</button>
-    <button id="btnTrain" disabled>2. Entrenar (12 s)</button>
-    <button id="btnReset">Reiniciar Conteo</button>
+    <button id="btnCapture" disabled>2. Capturar Cierre (-20%)</button>
+    <button id="btnReset">Reiniciar Todo</button>
   </div>
 
+  <!-- Log de Ciclos -->
   <div class="card">
-    <div class="stat-lbl" style="margin-bottom:6px;">Historial de Ciclos (2 golpes c/u)</div>
-    <div class="log-list" id="logList"></div>
+    <div class="stat-lbl" style="margin-bottom:6px;">Log de Ciclos Válidos</div>
+    <div class="list-box" id="cycleLog"></div>
+  </div>
+
+  <!-- Log de Pausas -->
+  <div class="card">
+    <div class="stat-lbl" style="margin-bottom:6px; color: var(--warn);">Log de Pausas (≥ 5 ciclos)</div>
+    <div class="list-box" id="pauseLog"></div>
   </div>
 
 <script>
   let isRunning = false;
   let wakeLock = null;
+  let uiTimer = null;
 
-  // Para calcular cambio brusco de aceleración (jerk / pico dinámico sin gravedad)
   let prevAccel = { x: 0, y: 0, z: 0 };
   let hasPrevAccel = false;
 
-  let isTraining = false;
-  let trainSamples = [];
-  let trainTimer = null;
+  // Estado de captura de golpe de cierre (-20%)
+  let isCapturingHit = false;
+  let captureWindowTimer = null;
+  let captureMaxPeak = 0;
 
-  let hitState = 0;
-  let lastTriggerTime = 0;
-  let cycleStartTime = 0;
-  let hit1ToHit2Duration = 0;
+  // Estado de medición cierre -> cierre
+  let lastClosePerfTime = 0;     // performance.now() del último cierre
+  let lastCloseWallTime = null;  // Date del último cierre (para hora de pausa)
+  let pauseAlreadyFlagged = false;
+
   let cycleCount = 0;
-  let cyclesHistory = [];
+  let cyclesHistory = [];      // Solo ciclos válidos (no pausas)
+  let pausesHistory = [];
 
+  // DOM
   const btnStart = document.getElementById('btnStart');
-  const btnTrain = document.getElementById('btnTrain');
+  const btnCapture = document.getElementById('btnCapture');
   const btnReset = document.getElementById('btnReset');
   const meterFill = document.getElementById('meterFill');
   const thresholdLine = document.getElementById('thresholdLine');
-  const noiseFloorLine = document.getElementById('noiseFloorLine');
+  const peakLine = document.getElementById('peakLine');
   const thresholdRange = document.getElementById('thresholdRange');
   const thresholdVal = document.getElementById('thresholdVal');
   const cooldownRange = document.getElementById('cooldownRange');
   const cooldownVal = document.getElementById('cooldownVal');
   const liveVibText = document.getElementById('liveVibText');
   const statusBadge = document.getElementById('statusBadge');
-  const trainBox = document.getElementById('trainBox');
+  const captureInfo = document.getElementById('captureInfo');
+  const pauseBanner = document.getElementById('pauseBanner');
   const mainCard = document.getElementById('mainCard');
   const lastCycleEl = document.getElementById('lastCycle');
+  const liveCycleElapsedEl = document.getElementById('liveCycleElapsed');
   const cycleCountEl = document.getElementById('cycleCount');
   const avgCycleEl = document.getElementById('avgCycle');
-  const subIntervalEl = document.getElementById('subInterval');
-  const pillHit1 = document.getElementById('pillHit1');
-  const pillHit2 = document.getElementById('pillHit2');
-  const logList = document.getElementById('logList');
+  const pcsPerHourEl = document.getElementById('pcsPerHour');
+  const cycleLogEl = document.getElementById('cycleLog');
+  const pauseLogEl = document.getElementById('pauseLog');
 
   thresholdRange.addEventListener('input', () => {
-    const v = thresholdRange.value;
+    const v = parseInt(thresholdRange.value, 10);
     thresholdVal.textContent = v + '%';
     thresholdLine.style.left = v + '%';
   });
@@ -239,39 +250,60 @@
     else stopSensor();
   });
 
-  btnTrain.addEventListener('click', () => {
-    if (!isRunning || isTraining) return;
-    startTraining();
+  btnCapture.addEventListener('click', () => {
+    if (!isRunning || isCapturingHit) return;
+    armHitCapture();
   });
 
   btnReset.addEventListener('click', () => {
-    resetMeasurements();
+    resetAll();
   });
 
-  function resetMeasurements() {
-    hitState = 0;
-    lastTriggerTime = 0;
-    cycleStartTime = 0;
-    hit1ToHit2Duration = 0;
+  function formatClock(dateObj) {
+    return dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function formatDuration(sec) {
+    if (sec < 60) return sec.toFixed(1) + ' s';
+    const mins = Math.floor(sec / 60);
+    const rem = (sec % 60).toFixed(0).padStart(2, '0');
+    return `${mins}m ${rem}s`;
+  }
+
+  function getPauseThresholdSec() {
+    if (cyclesHistory.length > 0) {
+      const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
+      return avg * 5;
+    }
+    // Si aún no hay ciclos completados pero ya hubo un primer cierre, usamos 5 * 20s = 100s como base segura
+    return 100;
+  }
+
+  function resetAll() {
+    lastClosePerfTime = 0;
+    lastCloseWallTime = null;
+    pauseAlreadyFlagged = false;
     cycleCount = 0;
     cyclesHistory = [];
+    pausesHistory = [];
+
     lastCycleEl.innerHTML = '0.00 <span style="font-size:1.2rem;">s</span>';
+    liveCycleElapsedEl.textContent = isRunning ? 'Esperando primer cierre...' : 'En espera del primer cierre...';
     cycleCountEl.textContent = '0';
     avgCycleEl.textContent = '0.00 s';
-    subIntervalEl.textContent = '--';
-    pillHit1.classList.remove('active');
-    pillHit2.classList.remove('active');
-    logList.innerHTML = '';
+    pcsPerHourEl.textContent = '0';
+    pauseBanner.classList.remove('active');
+    cycleLogEl.innerHTML = '';
+    pauseLogEl.innerHTML = '';
   }
 
   async function startSensor() {
     if (!window.DeviceMotionEvent) {
-      alert('Este dispositivo o navegador no soporta el sensor de movimiento (DeviceMotion).');
+      alert('Este dispositivo no soporta el sensor de movimiento.');
       return;
     }
 
     try {
-      // iOS / algunos navegadores requieren requestPermission
       if (typeof DeviceMotionEvent.requestPermission === 'function') {
         const perm = await DeviceMotionEvent.requestPermission();
         if (perm !== 'granted') {
@@ -286,90 +318,82 @@
 
       btnStart.textContent = 'Detener Sensor';
       btnStart.classList.add('active');
-      btnTrain.disabled = false;
-      statusBadge.textContent = 'Sensando vibración';
+      btnCapture.disabled = false;
+      statusBadge.textContent = 'Listo (Cierre a Cierre)';
       statusBadge.style.color = 'var(--accent)';
+      if (lastClosePerfTime === 0) {
+        liveCycleElapsedEl.textContent = 'Esperando primer cierre para iniciar ciclo...';
+      }
 
+      startUiTicker();
       requestWakeLock();
     } catch (err) {
-      alert('Error al activar el sensor: ' + err.message);
+      alert('Error al iniciar sensor: ' + err.message);
     }
   }
 
   function stopSensor() {
     isRunning = false;
-    isTraining = false;
-    clearInterval(trainTimer);
+    isCapturingHit = false;
+    clearTimeout(captureWindowTimer);
+    clearInterval(uiTimer);
     window.removeEventListener('devicemotion', onMotion);
 
     btnStart.textContent = '1. Iniciar Sensor';
     btnStart.classList.remove('active');
-    btnTrain.disabled = true;
-    btnTrain.textContent = '2. Entrenar (12 s)';
-    btnTrain.classList.remove('training');
+    btnCapture.disabled = true;
+    btnCapture.textContent = '2. Capturar Cierre (-20%)';
+    btnCapture.classList.remove('capturing');
     statusBadge.textContent = 'Detenido';
     statusBadge.style.color = 'var(--muted)';
     meterFill.style.width = '0%';
     liveVibText.textContent = '0%';
+    pauseBanner.classList.remove('active');
     if (wakeLock) wakeLock.release();
   }
 
-  function startTraining() {
-    isTraining = true;
-    trainSamples = [];
-    let secondsLeft = 12;
+  function armHitCapture() {
+    isCapturingHit = true;
+    captureMaxPeak = 0;
+    btnCapture.classList.add('capturing');
+    btnCapture.textContent = 'Esperando cierre...';
+    captureInfo.innerHTML = '🎯 <strong>Medidor armado:</strong> Espera el golpe de <strong>cierre</strong> del molde. Al registrarse el pico máximo, se bajará automáticamente un <strong>20%</strong>.';
 
-    btnTrain.classList.add('training');
-    btnTrain.textContent = `Grabando... ${secondsLeft}s`;
-    trainBox.classList.add('visible');
-    trainBox.innerHTML = '⏳ <strong>Entrenando vibración:</strong> Mantén el teléfono quieto sobre la máquina mientras da 1 o 2 ciclos...';
-
-    trainTimer = setInterval(() => {
-      secondsLeft--;
-      if (secondsLeft > 0) {
-        btnTrain.textContent = `Grabando... ${secondsLeft}s`;
-      } else {
-        finishTraining();
+    // Seguridad: si en 25s no hubo cierre, cancela captura sin romper nada
+    clearTimeout(captureWindowTimer);
+    captureWindowTimer = setTimeout(() => {
+      if (isCapturingHit) {
+        isCapturingHit = false;
+        btnCapture.classList.remove('capturing');
+        btnCapture.textContent = '2. Capturar Cierre (-20%)';
+        captureInfo.innerHTML = '⚠️ No se detectó cierre en 25s. Pulsa <strong>Capturar Cierre</strong> de nuevo y espera el impacto.';
       }
-    }, 1000);
+    }, 25000);
   }
 
-  function finishTraining() {
-    clearInterval(trainTimer);
-    isTraining = false;
-    btnTrain.classList.remove('training');
-    btnTrain.textContent = '2. Entrenar (12 s)';
+  function applyCapturedThreshold(peakVal) {
+    clearTimeout(captureWindowTimer);
+    isCapturingHit = false;
+    btnCapture.classList.remove('capturing');
+    btnCapture.textContent = '2. Capturar Cierre (-20%)';
 
-    if (trainSamples.length === 0) return;
+    const reduced = Math.round(peakVal * 0.80);
+    const finalThreshold = Math.max(5, Math.min(95, reduced));
 
-    const sorted = [...trainSamples].sort((a, b) => a - b);
-    const baseVib = sorted[Math.floor(sorted.length * 0.65)];
-    const maxVib = sorted[sorted.length - 1];
-    const p97Vib = sorted[Math.floor(sorted.length * 0.97)];
-    const peakRef = Math.max(p97Vib, maxVib * 0.9);
+    peakLine.style.left = peakVal + '%';
+    thresholdRange.value = finalThreshold;
+    thresholdVal.textContent = finalThreshold + '%';
+    thresholdLine.style.left = finalThreshold + '%';
 
-    let suggested = Math.round(baseVib + (peakRef - baseVib) * 0.55);
-    suggested = Math.max(8, Math.min(95, suggested));
-
-    thresholdRange.value = suggested;
-    thresholdVal.textContent = suggested + '%';
-    thresholdLine.style.left = suggested + '%';
-    noiseFloorLine.style.left = baseVib + '%';
-
-    resetMeasurements();
-
-    trainBox.innerHTML = `
-      ✅ <strong>Vibración calibrada:</strong><br>
-      • Vibración base: <strong>${baseVib}%</strong> | Golpe máx: <strong>${maxVib}%</strong><br>
-      • Umbral sugerido: <strong>${suggested}%</strong>
+    captureInfo.innerHTML = `
+      ✅ <strong>Cierre capturado:</strong> Máximo <strong>${peakVal}%</strong> → Umbral fijado en <strong>${finalThreshold}%</strong> (-20%).
     `;
   }
 
   function onMotion(event) {
     if (!isRunning) return;
 
-    // Preferimos aceleración lineal sin gravedad; si no viene, usamos accelerationIncludingGravity
-    const acc = (event.acceleration && (event.acceleration.x !== null))
+    const acc = (event.acceleration && event.acceleration.x !== null)
       ? event.acceleration
       : event.accelerationIncludingGravity;
 
@@ -381,639 +405,129 @@
       return;
     }
 
-    // Cambio brusco entre lecturas (ideal para impactos/golpes mecánicos)
     const dx = acc.x - prevAccel.x;
     const dy = acc.y - prevAccel.y;
     const dz = acc.z - prevAccel.z;
     prevAccel = { x: acc.x, y: acc.y, z: acc.z };
 
     const deltaMag = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-    // Escalamos a porcentaje (ajustable según intensidad de vibración de la máquina)
     const vibPercent = Math.min(100, Math.round(deltaMag * 12));
     meterFill.style.width = vibPercent + '%';
     liveVibText.textContent = vibPercent + '%';
 
-    if (isTraining) {
-      trainSamples.push(vibPercent);
-      statusBadge.textContent = 'Calibrando vibración...';
-      statusBadge.style.color = 'var(--warn)';
+    const nowPerf = performance.now();
+    const antiBounceMs = parseFloat(cooldownRange.value) * 1000;
+    const inAntiBounce = (lastClosePerfTime > 0) && ((nowPerf - lastClosePerfTime) < antiBounceMs);
+
+    // Modo captura del golpe de cierre
+    if (isCapturingHit) {
+      const currentThresh = parseInt(thresholdRange.value, 10);
+      if (vibPercent > captureMaxPeak) {
+        captureMaxPeak = vibPercent;
+        peakLine.style.left = captureMaxPeak + '%';
+      }
+      // Una vez que el pico superó al menos un mínimo apreciable (ej. 12%) y empieza a bajar tras un breve margen de 350ms, fijamos el umbral -20%
+      if (captureMaxPeak >= 12 && vibPercent < captureMaxPeak * 0.75) {
+        applyCapturedThreshold(captureMaxPeak);
+      }
       return;
     }
 
     const threshold = parseInt(thresholdRange.value, 10);
-    const antiBounceMs = parseFloat(cooldownRange.value) * 1000;
-    const now = performance.now();
-
-    const inAntiBounce = (lastTriggerTime > 0) && ((now - lastTriggerTime) < antiBounceMs);
-
-    if (inAntiBounce) {
-      statusBadge.textContent = 'Anti-rebote...';
-      statusBadge.style.color = 'var(--warn)';
-    } else {
-      statusBadge.textContent = hitState === 0 ? 'Esperando Golpe 1 (Cierre)' : 'Esperando Golpe 2 (Apertura)';
-      statusBadge.style.color = 'var(--accent)';
-    }
-
     if (!inAntiBounce && vibPercent >= threshold) {
-      handleHit(now);
+      onMoldClose(nowPerf, new Date());
     }
   }
 
-  function handleHit(now) {
-    lastTriggerTime = now;
-
-    if (hitState === 0) {
-      if (cycleStartTime > 0) {
-        const fullCycleSec = (now - cycleStartTime) / 1000;
-        cyclesHistory.push(fullCycleSec);
-        cycleCount++;
-
-        lastCycleEl.innerHTML = `${fullCycleSec.toFixed(2)} <span style="font-size:1.2rem;">s</span>`;
-        cycleCountEl.textContent = cycleCount;
-
-        const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
-        avgCycleEl.textContent = avg.toFixed(2) + ' s';
-
-        const item = document.createElement('div');
-        item.className = 'log-item';
-        item.innerHTML = `
-          <span>Ciclo #${cycleCount} (C→A: ${hit1ToHit2Duration.toFixed(1)}s)</span>
-          <strong>${fullCycleSec.toFixed(2)} s</strong>
-        `;
-        logList.appendChild(item);
-
-        mainCard.classList.remove('flash', 'flash-hit1');
-        void mainCard.offsetWidth;
-        mainCard.classList.add('flash');
-      } else {
-        mainCard.classList.remove('flash', 'flash-hit1');
-        void mainCard.offsetWidth;
-        mainCard.classList.add('flash-hit1');
-      }
-
-      cycleStartTime = now;
-      hitState = 1;
-      pillHit1.classList.add('active');
-      pillHit2.classList.remove('active');
-    } else {
-      hit1ToHit2Duration = (now - cycleStartTime) / 1000;
-      subIntervalEl.textContent = hit1ToHit2Duration.toFixed(1) + ' s';
-
-      hitState = 0;
-      pillHit2.classList.add('active');
-
-      mainCard.classList.remove('flash', 'flash-hit1');
-      void mainCard.offsetWidth;
-      mainCard.classList.add('flash-hit1');
-    }
-  }
-
-  async function requestWakeLock() {
-    try {
-      if ('wakeLock' in navigator) {
-        wakeLock = await navigator.wakeLock.request('screen');
-      }
-    } catch (e) {}
-  }
-</script>
-</body>
-</html>
-);
-    }
-  });
-
-  btnStart.addEventListener('click', async () => {
-    if (!isRunning) await startAudio();
-    else stopAudio();
-  });
-
-  btnTrain.addEventListener('click', () => {
-    if (!isRunning || isTraining) return;
-    startTraining();
-  });
-
-  btnReset.addEventListener('click', () => {
-    resetMeasurements();
-  });
-
-  function resetMeasurements() {
-    hitState = 0;
-    lastTriggerTime = 0;
-    cycleStartTime = 0;
-    hit1ToHit2Duration = 0;
-    cycleCount = 0;
-    cyclesHistory = [];
-    lastCycleEl.innerHTML = '0.00 <span style="font-size:1.2rem;">s</span>';
-    cycleCountEl.textContent = '0';
-    avgCycleEl.textContent = '0.00 s';
-    subIntervalEl.textContent = '--';
-    pillHit1.classList.remove('active');
-    pillHit2.classList.remove('active');
-    logList.innerHTML = '';
-  }
-
-  async function startAudio() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
-      });
-
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-
-      highpassFilter = audioCtx.createBiquadFilter();
-      highpassFilter.type = 'highpass';
-      highpassFilter.frequency.value = 250;
-
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.05;
-
-      freqAnalyser = audioCtx.createAnalyser();
-      freqAnalyser.fftSize = 1024;
-      freqAnalyser.smoothingTimeConstant = 0.1;
-
-      microphone = audioCtx.createMediaStreamSource(stream);
-      microphone.connect(highpassFilter);
-      highpassFilter.connect(analyser);
-      highpassFilter.connect(freqAnalyser);
-
-      timeData = new Uint8Array(analyser.frequencyBinCount);
-      freqData = new Uint8Array(freqAnalyser.frequencyBinCount);
-      isRunning = true;
-
-      btnStart.textContent = 'Detener Micrófono';
-      btnStart.classList.add('active');
-      btnTrain.disabled = false;
-      statusBadge.textContent = 'Escuchando';
+  function onMoldClose(nowPerf, nowDate) {
+    if (lastClosePerfTime === 0) {
+      // Primer cierre: inicia el primer ciclo
+      lastClosePerfTime = nowPerf;
+      lastCloseWallTime = nowDate;
+      pauseAlreadyFlagged = false;
+      pauseBanner.classList.remove('active');
+      statusBadge.textContent = 'Ciclo iniciado (Cierre 1)';
       statusBadge.style.color = 'var(--accent)';
-
-      requestWakeLock();
-      detectLoop();
-    } catch (err) {
-      alert('Error al acceder al micrófono: ' + err.message);
-    }
-  }
-
-  function stopAudio() {
-    isRunning = false;
-    isTraining = false;
-    clearInterval(trainTimer);
-    cancelAnimationFrame(animId);
-    if (audioCtx) audioCtx.close();
-
-    btnStart.textContent = '1. Iniciar Micrófono';
-    btnStart.classList.remove('active');
-    btnTrain.disabled = true;
-    btnTrain.textContent = '2. Entrenar (12 s)';
-    btnTrain.classList.remove('training');
-    statusBadge.textContent = 'Detenido';
-    statusBadge.style.color = 'var(--muted)';
-    meterFill.style.width = '0%';
-    livePeakText.textContent = '0%';
-    if (wakeLock) wakeLock.release();
-  }
-
-  function startTraining() {
-    isTraining = true;
-    trainSamples = [];
-    let secondsLeft = 12;
-
-    btnTrain.classList.add('training');
-    btnTrain.textContent = `Grabando... ${secondsLeft}s`;
-    trainBox.classList.add('visible');
-    trainBox.innerHTML = '⏳ <strong>Entrenando:</strong> Deja correr 1 o 2 ciclos del molde (sin toser ni hablar cerca)...';
-
-    trainTimer = setInterval(() => {
-      secondsLeft--;
-      if (secondsLeft > 0) {
-        btnTrain.textContent = `Grabando... ${secondsLeft}s`;
-      } else {
-        finishTraining();
-      }
-    }, 1000);
-  }
-
-  function finishTraining() {
-    clearInterval(trainTimer);
-    isTraining = false;
-    btnTrain.classList.remove('training');
-    btnTrain.textContent = '2. Entrenar (12 s)';
-
-    if (trainSamples.length === 0) return;
-
-    const sorted = [...trainSamples].sort((a, b) => a - b);
-    const noiseFloor = sorted[Math.floor(sorted.length * 0.60)];
-    const maxHit = sorted[sorted.length - 1];
-    const p97Hit = sorted[Math.floor(sorted.length * 0.97)];
-    const peakRef = Math.max(p97Hit, maxHit * 0.9);
-
-    let suggested = Math.round(noiseFloor + (peakRef - noiseFloor) * 0.55);
-    suggested = Math.max(10, Math.min(95, suggested));
-
-    thresholdRange.value = suggested;
-    thresholdVal.textContent = suggested + '%';
-    thresholdLine.style.left = suggested + '%';
-    noiseFloorLine.style.left = noiseFloor + '%';
-
-    resetMeasurements();
-
-    trainBox.innerHTML = `
-      ✅ <strong>Calibración lista:</strong><br>
-      • Ruido continuo: <strong>${noiseFloor}%</strong> | Golpe máx: <strong>${maxHit}%</strong><br>
-      • Umbral sugerido: <strong>${suggested}%</strong>
-    `;
-  }
-
-  function getBandLevelPercent() {
-    const mode = bandSelect.value;
-    if (mode === 'all' || !audioCtx) {
-      analyser.getByteTimeDomainData(timeData);
-      let maxPeak = 0;
-      for (let i = 0; i < timeData.length; i++) {
-        const amp = (Math.abs(timeData[i] - 128) / 128) * 1.8;
-        if (amp > maxPeak) maxPeak = amp;
-      }
-      return Math.min(100, Math.round(maxPeak * 100));
-    }
-
-    freqAnalyser.getByteFrequencyData(freqData);
-    const nyquist = audioCtx.sampleRate / 2;
-    const binHz = nyquist / freqData.length;
-
-    let minHz = 700, maxHz = 2500, gain = 1.15;
-    if (mode === 'high') {
-      minHz = 1800; maxHz = 6000; gain = 1.35;
-    }
-
-    const startBin = Math.max(0, Math.floor(minHz / binHz));
-    const endBin = Math.min(freqData.length - 1, Math.ceil(maxHz / binHz));
-
-    let maxBinVal = 0;
-    for (let i = startBin; i <= endBin; i++) {
-      if (freqData[i] > maxBinVal) maxBinVal = freqData[i];
-    }
-
-    return Math.min(100, Math.round((maxBinVal / 255) * 100 * gain));
-  }
-
-  function detectLoop() {
-    if (!isRunning) return;
-
-    const levelPercent = getBandLevelPercent();
-    meterFill.style.width = levelPercent + '%';
-    livePeakText.textContent = levelPercent + '%';
-
-    if (isTraining) {
-      trainSamples.push(levelPercent);
-      statusBadge.textContent = 'Calibrando...';
-      statusBadge.style.color = 'var(--warn)';
-      animId = requestAnimationFrame(detectLoop);
+      flashCard();
       return;
     }
 
-    if (isMutedForNoise) {
-      statusBadge.textContent = 'Ignorando ruido/tos';
-      statusBadge.style.color = 'var(--purple)';
-      animId = requestAnimationFrame(detectLoop);
-      return;
-    }
+    const elapsedSec = (nowPerf - lastClosePerfTime) / 1000;
+    const pauseThresholdSec = getPauseThresholdSec();
 
-    const threshold = parseInt(thresholdRange.value, 10);
-    const antiBounceMs = parseFloat(cooldownRange.value) * 1000;
-    const now = performance.now();
+    if (elapsedSec >= pauseThresholdSec) {
+      // Fue una PAUSA (≥ 5 ciclos): se anota en log de pausas y NO entra al promedio de ciclo
+      const startStr = lastCloseWallTime ? formatClock(lastCloseWallTime) : '--:--:--';
+      const endStr = formatClock(nowDate);
+      pausesHistory.push({ start: startStr, end: endStr, duration: elapsedSec });
 
-    const inAntiBounce = (lastTriggerTime > 0) && ((now - lastTriggerTime) < antiBounceMs);
+      const pItem = document.createElement('div');
+      pItem.className = 'list-item pause-item';
+      pItem.innerHTML = `
+        <span>⏸️ ${startStr} → ${endStr}</span>
+        <strong>Pausa: ${formatDuration(elapsedSec)}</strong>
+      `;
+      pauseLogEl.appendChild(pItem);
 
-    if (inAntiBounce) {
-      statusBadge.textContent = 'Anti-rebote...';
-      statusBadge.style.color = 'var(--warn)';
-    } else {
-      statusBadge.textContent = hitState === 0 ? 'Esperando Golpe 1 (Cierre)' : 'Esperando Golpe 2 (Apertura)';
+      pauseBanner.classList.remove('active');
+      statusBadge.textContent = 'Pausa cerrada · Nuevo ciclo';
       statusBadge.style.color = 'var(--accent)';
-    }
-
-    if (!inAntiBounce && levelPercent >= threshold) {
-      handleHit(now, levelPercent);
-    }
-
-    animId = requestAnimationFrame(detectLoop);
-  }
-
-  function handleHit(now, intensity) {
-    lastTriggerTime = now;
-
-    if (hitState === 0) {
-      if (cycleStartTime > 0) {
-        const fullCycleSec = (now - cycleStartTime) / 1000;
-        cyclesHistory.push(fullCycleSec);
-        cycleCount++;
-
-        lastCycleEl.innerHTML = `${fullCycleSec.toFixed(2)} <span style="font-size:1.2rem;">s</span>`;
-        cycleCountEl.textContent = cycleCount;
-
-        const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
-        avgCycleEl.textContent = avg.toFixed(2) + ' s';
-
-        const item = document.createElement('div');
-        item.className = 'log-item';
-        item.innerHTML = `
-          <span>Ciclo #${cycleCount} (C→A: ${hit1ToHit2Duration.toFixed(1)}s)</span>
-          <strong>${fullCycleSec.toFixed(2)} s</strong>
-        `;
-        logList.appendChild(item);
-
-        mainCard.classList.remove('flash', 'flash-hit1');
-        void mainCard.offsetWidth;
-        mainCard.classList.add('flash');
-      } else {
-        mainCard.classList.remove('flash', 'flash-hit1');
-        void mainCard.offsetWidth;
-        mainCard.classList.add('flash-hit1');
-      }
-
-      cycleStartTime = now;
-      hitState = 1;
-      pillHit1.classList.add('active');
-      pillHit2.classList.remove('active');
     } else {
-      hit1ToHit2Duration = (now - cycleStartTime) / 1000;
-      subIntervalEl.textContent = hit1ToHit2Duration.toFixed(1) + ' s';
+      // Ciclo válido de cierre a cierre
+      cyclesHistory.push(elapsedSec);
+      cycleCount++;
 
-      hitState = 0;
-      pillHit2.classList.add('active');
+      const avgSec = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
+      const perHour = avgSec > 0 ? Math.round(3600 / avgSec) : 0;
 
-      mainCard.classList.remove('flash', 'flash-hit1');
-      void mainCard.offsetWidth;
-      mainCard.classList.add('flash-hit1');
-    }
-  }
-
-  async function requestWakeLock() {
-    try {
-      if ('wakeLock' in navigator) {
-        wakeLock = await navigator.wakeLock.request('screen');
-      }
-    } catch (e) {}
-  }
-</script>
-</body>
-</html>
-ent = '--';
-    pillHit1.classList.remove('active');
-    pillHit2.classList.remove('active');
-    logList.innerHTML = '';
-  }
-
-  async function startAudio() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
-      });
-
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-
-      // Filtro pasa-altos suave (250 Hz) para atenuar zumbido grave del motor hidráulico
-      highpassFilter = audioCtx.createBiquadFilter();
-      highpassFilter.type = 'highpass';
-      highpassFilter.frequency.value = 250;
-
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.05;
-
-      microphone = audioCtx.createMediaStreamSource(stream);
-      microphone.connect(highpassFilter);
-      highpassFilter.connect(analyser);
-
-      dataArray = new Uint8Array(analyser.frequencyBinCount);
-      isRunning = true;
-
-      btnStart.textContent = 'Detener Micrófono';
-      btnStart.classList.add('active');
-      btnTrain.disabled = false;
-      statusBadge.textContent = 'Escuchando';
-      statusBadge.style.color = 'var(--accent)';
-
-      requestWakeLock();
-      detectLoop();
-    } catch (err) {
-      alert('Error al acceder al micrófono: ' + err.message);
-    }
-  }
-
-  function stopAudio() {
-    isRunning = false;
-    isTraining = false;
-    clearInterval(trainTimer);
-    cancelAnimationFrame(animId);
-    if (audioCtx) audioCtx.close();
-
-    btnStart.textContent = '1. Iniciar Micrófono';
-    btnStart.classList.remove('active');
-    btnTrain.disabled = true;
-    btnTrain.textContent = '2. Entrenar (12 s)';
-    btnTrain.classList.remove('training');
-    statusBadge.textContent = 'Detenido';
-    statusBadge.style.color = 'var(--muted)';
-    meterFill.style.width = '0%';
-    livePeakText.textContent = '0%';
-    if (wakeLock) wakeLock.release();
-  }
-
-  function startTraining() {
-    isTraining = true;
-    trainSamples = [];
-    let secondsLeft = 12;
-
-    btnTrain.classList.add('training');
-    btnTrain.textContent = `Grabando... ${secondsLeft}s`;
-    trainBox.classList.add('visible');
-    trainBox.innerHTML = '⏳ <strong>Entrenando:</strong> Deja correr 1 o 2 ciclos completos de la máquina sin hacer otros ruidos cerca...';
-
-    trainTimer = setInterval(() => {
-      secondsLeft--;
-      if (secondsLeft > 0) {
-        btnTrain.textContent = `Grabando... ${secondsLeft}s`;
-      } else {
-        finishTraining();
-      }
-    }, 1000);
-  }
-
-  function finishTraining() {
-    clearInterval(trainTimer);
-    isTraining = false;
-    btnTrain.classList.remove('training');
-    btnTrain.textContent = '2. Entrenar (12 s)';
-
-    if (trainSamples.length === 0) return;
-
-    // Ordenar muestras para separar ruido continuo (mediana/percentil 60) de golpes (percentil 98 / máximo)
-    const sorted = [...trainSamples].sort((a, b) => a - b);
-    const noiseFloor = sorted[Math.floor(sorted.length * 0.60)];
-    const maxHit = sorted[sorted.length - 1];
-    const p97Hit = sorted[Math.floor(sorted.length * 0.97)];
-    const peakRef = Math.max(p97Hit, maxHit * 0.9);
-
-    // Calcular umbral recomendado: 55% del camino entre el ruido base y el pico de golpe
-    let suggested = Math.round(noiseFloor + (peakRef - noiseFloor) * 0.55);
-    suggested = Math.max(10, Math.min(95, suggested));
-
-    thresholdRange.value = suggested;
-    thresholdVal.textContent = suggested + '%';
-    thresholdLine.style.left = suggested + '%';
-    noiseFloorLine.style.left = noiseFloor + '%';
-
-    // Reiniciar conteo para empezar limpio con el nuevo umbral
-    resetMeasurements();
-
-    trainBox.innerHTML = `
-      ✅ <strong>Calibración lista:</strong><br>
-      • Ruido continuo (línea azul): <strong>${noiseFloor}%</strong><br>
-      • Golpe más fuerte detectado: <strong>${maxHit}%</strong><br>
-      • Umbral fijado en: <strong>${suggested}%</strong> (puedes ajustarlo fino si hace falta)
-    `;
-  }
-
-  function detectLoop() {
-    if (!isRunning) return;
-
-    analyser.getByteTimeDomainData(dataArray);
-
-    // Amplificamos un poco la lectura (x1.8) porque los micrófonos de celular suelen atenuar picos cortos
-    let maxPeak = 0;
-    for (let i = 0; i < dataArray.length; i++) {
-      const amplitude = (Math.abs(dataArray[i] - 128) / 128) * 1.8;
-      if (amplitude > maxPeak) maxPeak = amplitude;
-    }
-
-    const levelPercent = Math.min(100, Math.round(maxPeak * 100));
-    meterFill.style.width = levelPercent + '%';
-    livePeakText.textContent = levelPercent + '%';
-
-    if (isTraining) {
-      trainSamples.push(levelPercent);
-      statusBadge.textContent = 'Calibrando sonido...';
-      statusBadge.style.color = 'var(--warn)';
-      animId = requestAnimationFrame(detectLoop);
-      return;
-    }
-
-    const threshold = parseInt(thresholdRange.value, 10);
-    const antiBounceMs = parseFloat(cooldownRange.value) * 1000;
-    const now = performance.now();
-
-    const inAntiBounce = (lastTriggerTime > 0) && ((now - lastTriggerTime) < antiBounceMs);
-
-    if (inAntiBounce) {
-      statusBadge.textContent = 'Anti-rebote...';
-      statusBadge.style.color = 'var(--warn)';
-    } else {
-      statusBadge.textContent = hitState === 0 ? 'Esperando Golpe 1 (Cierre)' : 'Esperando Golpe 2 (Apertura)';
-      statusBadge.style.color = 'var(--accent)';
-    }
-
-    if (!inAntiBounce && levelPercent >= threshold) {
-      handleHit(now, levelPercent);
-    }
-
-    animId = requestAnimationFrame(detectLoop);
-  }
-
-  function handleHit(now, intensity) {
-    lastTriggerTime = now;
-
-    if (hitState === 0) {
-      // --- GOLPE 1 (Inicio de ciclo / Cierre) ---
-      // Si ya había un ciclo corriendo, este Golpe 1 marca el FIN del ciclo anterior y el INICIO del nuevo
-      if (cycleStartTime > 0) {
-        const fullCycleSec = (now - cycleStartTime) / 1000;
-        cyclesHistory.push(fullCycleSec);
-        cycleCount++;
-
-        lastCycleEl.innerHTML = `${fullCycleSec.toFixed(2)} <span style="font-size:1.2rem;">s</span>`;
-        cycleCountEl.textContent = cycleCount;
-
-        const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
-        avgCycleEl.textContent = avg.toFixed(2) + ' s';
-
-        // Guardar en historial
-        const item = document.createElement('div');
-        item.className = 'log-item';
-        item.innerHTML = `
-          <span>Ciclo #${cycleCount} (C→A: ${hit1ToHit2Duration.toFixed(1)}s)</span>
-          <strong>${fullCycleSec.toFixed(2)} s</strong>
-        `;
-        logList.appendChild(item);
-
-        // Destello verde de ciclo completado
-        mainCard.classList.remove('flash', 'flash-hit1');
-        void mainCard.offsetWidth;
-        mainCard.classList.add('flash');
-      } else {
-        // Primer golpe desde que se inició
-        mainCard.classList.remove('flash', 'flash-hit1');
-        void mainCard.offsetWidth;
-        mainCard.classList.add('flash-hit1');
-      }
-
-      // Arranca nuevo ciclo
-      cycleStartTime = now;
-      hitState = 1;
-      pillHit1.classList.add('active');
-      pillHit2.classList.remove('active');
-
-    } else {
-      // --- GOLPE 2 (Apertura / Expulsión dentro del mismo ciclo) ---
-      hit1ToHit2Duration = (now - cycleStartTime) / 1000;
-      subIntervalEl.textContent = hit1ToHit2Duration.toFixed(1) + ' s';
-
-      hitState = 0; // El próximo golpe será el Golpe 1 del siguiente ciclo
-      pillHit2.classList.add('active');
-
-      mainCard.classList.remove('flash', 'flash-hit1');
-      void mainCard.offsetWidth;
-      mainCard.classList.add('flash-hit1');
-    }
-  }
-
-  async function requestWakeLock() {
-    try {
-      if ('wakeLock' in navigator) {
-        wakeLock = await navigator.wakeLock.request('screen');
-      }
-    } catch (e) {}
-  }
-</script>
-</body>
-</html>
-eCount++;
-
-      lastCycleEl.innerHTML = `${cycleSeconds.toFixed(2)} <span style="font-size:1.2rem;">s</span>`;
+      lastCycleEl.innerHTML = `${elapsedSec.toFixed(2)} <span style="font-size:1.2rem;">s</span>`;
       cycleCountEl.textContent = cycleCount;
+      avgCycleEl.textContent = avgSec.toFixed(2) + ' s';
+      pcsPerHourEl.textContent = perHour;
 
-      const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
-      avgCycleEl.textContent = avg.toFixed(2) + ' s';
+      const cItem = document.createElement('div');
+      cItem.className = 'list-item';
+      cItem.innerHTML = `
+        <span>Ciclo #${cycleCount} (${formatClock(nowDate)})</span>
+        <strong>${elapsedSec.toFixed(2)} s</strong>
+      `;
+      cycleLogEl.appendChild(cItem);
 
-      // Agregar al historial
-      const item = document.createElement('div');
-      item.className = 'log-item';
-      item.innerHTML = `<span>#${cycleCount} (Golpe: ${intensity}%)</span><strong>${cycleSeconds.toFixed(2)} s</strong>`;
-      logList.appendChild(item);
-    } else {
-      statusBadge.textContent = '¡Primer golpe fijado!';
+      pauseBanner.classList.remove('active');
+      statusBadge.textContent = 'Cierre detectado';
+      statusBadge.style.color = 'var(--accent)';
+      flashCard();
     }
 
-    lastHitTime = now;
+    // Este cierre inicia el siguiente ciclo
+    lastClosePerfTime = nowPerf;
+    lastCloseWallTime = nowDate;
+    pauseAlreadyFlagged = false;
+  }
+
+  function startUiTicker() {
+    clearInterval(uiTimer);
+    uiTimer = setInterval(() => {
+      if (!isRunning || lastClosePerfTime === 0) return;
+
+      const currentSec = (performance.now() - lastClosePerfTime) / 1000;
+      const pauseLimitSec = getPauseThresholdSec();
+
+      if (currentSec >= pauseLimitSec) {
+        pauseBanner.classList.add('active');
+        liveCycleElapsedEl.innerHTML = `En pausa: <strong style="color:var(--warn);">${formatDuration(currentSec)}</strong> (límite pausa: ${formatDuration(pauseLimitSec)})`;
+        statusBadge.textContent = 'En Pausa';
+        statusBadge.style.color = 'var(--warn)';
+      } else {
+        liveCycleElapsedEl.textContent = `Tiempo transcurrido desde último cierre: ${currentSec.toFixed(1)} s`;
+      }
+    }, 250);
+  }
+
+  function flashCard() {
+    mainCard.classList.remove('flash');
+    void mainCard.offsetWidth;
+    mainCard.classList.add('flash');
   }
 
   async function requestWakeLock() {
