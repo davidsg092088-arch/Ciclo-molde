@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Monitor de Ciclo por Duración de Golpe</title>
+  <title>Monitor de Ciclo por Magnetómetro</title>
   <style>
     :root {
       --bg: #121417;
@@ -12,7 +12,6 @@
       --blue: #29b6f6;
       --warn: #ffab00;
       --danger: #ff5252;
-      --purple: #ce93d8;
       --text: #eceff1;
       --muted: #90a4ae;
     }
@@ -43,13 +42,11 @@
     .stat-val.warn { color: var(--warn); }
     .stat-lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
 
-    .hit-duration-bar {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
-      background: #15181d; border-radius: 8px; padding: 8px; margin-bottom: 10px;
-      text-align: center; border: 1px solid #2a2f38;
+    .mag-readout {
+      display: flex; justify-content: space-between; font-size: 0.78rem;
+      color: var(--muted); background: #15181d; padding: 6px 10px;
+      border-radius: 8px; margin-bottom: 8px; font-variant-numeric: tabular-nums;
     }
-    .dur-lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
-    .dur-val { font-size: 0.95rem; font-weight: 700; color: var(--purple); font-variant-numeric: tabular-nums; margin-top: 2px; }
 
     .meter-container {
       position: relative; height: 36px; background: #0d0f12;
@@ -59,7 +56,7 @@
     .meter-fill {
       height: 100%; width: 0%;
       background: linear-gradient(90deg, #00e676, #ffab00, #ff5252);
-      transition: width 0.03s linear;
+      transition: width 0.04s linear;
     }
     .max-marker {
       position: absolute; top: 0; bottom: 0; width: 3px;
@@ -111,12 +108,13 @@
 </head>
 <body>
 
-  <h1>⏱️ Ciclo por Duración de Golpe</h1>
+  <h1>🧲 Ciclo por Magnetómetro</h1>
 
   <div class="pause-banner" id="pauseBanner">
     ⏸️ PAUSA DETECTADA (≥ 5 ciclos sin cierre) — No afecta el promedio de ciclo
   </div>
 
+  <!-- Pantalla Principal -->
   <div class="card" id="mainCard">
     <div class="stat-lbl" style="text-align:center;">Último Ciclo (Cierre → Cierre)</div>
     <div class="big-timer" id="lastCycle">0.00 <span style="font-size:1.2rem;">s</span></div>
@@ -138,55 +136,38 @@
     </div>
   </div>
 
+  <!-- Medidor Magnético -->
   <div class="card">
     <div class="control-header">
-      <span>Suavizado: <strong id="liveVibText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
+      <span>Cambio Mag: <strong id="liveMagText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
       <span id="statusBadge" style="color: var(--muted);">Detenido</span>
     </div>
 
-    <div class="meter-container" id="meterContainer" title="Toca para limpiar marcadores máximos">
+    <div class="mag-readout">
+      <span id="rawFieldText">Campo: -- μT</span>
+      <span id="deltaUtText">ΔB: 0.0 μT</span>
+    </div>
+
+    <div class="meter-container" id="meterContainer" title="Toca para limpiar marcador máximo">
       <div class="meter-fill" id="meterFill"></div>
       <div class="max-marker" id="maxMarker" style="left: 0%;"></div>
-      <div class="threshold-line" id="thresholdLine" style="left: 16%;"></div>
-    </div>
-
-    <div class="hit-duration-bar">
-      <div>
-        <div class="dur-lbl">Pulso Actual</div>
-        <div class="dur-val" id="liveHitMs">0 ms</div>
-      </div>
-      <div>
-        <div class="dur-lbl">Máx Duración</div>
-        <div class="dur-val" id="maxHitMs">0 ms</div>
-      </div>
-      <div>
-        <div class="dur-lbl">Últ. Cierre</div>
-        <div class="dur-val" id="lastCloseMs">--</div>
-      </div>
+      <div class="threshold-line" id="thresholdLine" style="left: 32%;"></div>
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <label for="thresholdRange">Umbral Base de Pulso (0–250%)</label>
-        <strong id="thresholdVal">40%</strong>
+        <label for="thresholdRange">Umbral de Cambio Magnético (0–250%)</label>
+        <strong id="thresholdVal">80%</strong>
       </div>
-      <input type="range" id="thresholdRange" min="10" max="250" step="5" value="40">
+      <input type="range" id="thresholdRange" min="10" max="250" step="5" value="80">
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <label for="minHitMsRange">Duración Mínima del Golpe (ms)</label>
-        <strong id="minHitMsVal">120 ms</strong>
+        <label for="holdMsRange">Persistencia del cambio (evita picos sueltos)</label>
+        <strong id="holdMsVal">50 ms</strong>
       </div>
-      <input type="range" id="minHitMsRange" min="20" max="800" step="10" value="120">
-    </div>
-
-    <div class="control-group">
-      <div class="control-header">
-        <label for="maxHitMsRange">Duración Máxima del Golpe (descarta continuo)</label>
-        <strong id="maxHitMsVal">1500 ms</strong>
-      </div>
-      <input type="range" id="maxHitMsRange" min="300" max="4000" step="100" value="1500">
+      <input type="range" id="holdMsRange" min="0" max="300" step="10" value="50">
     </div>
 
     <div class="control-group" style="margin-bottom:0;">
@@ -198,17 +179,20 @@
     </div>
   </div>
 
+  <!-- Botones -->
   <div class="btn-grid">
-    <button id="btnStart">Iniciar Sensor</button>
-    <button id="btnClearPeak">Limpiar Máximos</button>
+    <button id="btnStart">Iniciar Magnetómetro</button>
+    <button id="btnClearPeak">Limpiar Marcador Máx</button>
     <button id="btnReset">Reiniciar Todo</button>
   </div>
 
+  <!-- Log de Ciclos -->
   <div class="card">
     <div class="stat-lbl" style="margin-bottom:6px;">Log de Ciclos Válidos</div>
     <div class="list-box" id="cycleLog"></div>
   </div>
 
+  <!-- Log de Pausas -->
   <div class="card">
     <div class="stat-lbl" style="margin-bottom:6px; color: var(--warn);">Log de Pausas (≥ 5 ciclos)</div>
     <div class="list-box" id="pauseLog"></div>
@@ -216,18 +200,18 @@
 
 <script>
   const MAX_SCALE = 250;
+  // Escala: 10 μT de cambio brusco ≈ 100% en el medidor (ajustable según qué tan cerca esté el molde)
+  const UT_TO_SCALE = 10;
 
   let isRunning = false;
   let wakeLock = null;
   let uiTimer = null;
+  let magSensor = null;
 
-  let prevAccel = { x: 0, y: 0, z: 0 };
-  let hasPrevAccel = false;
-  let smoothedVib = 0;
-
+  let prevMag = null;
+  let smoothedMag = 0;
   let recordedMaxPeak = 0;
-  let pulseStartPerf = null;
-  let maxHitDurationMs = 0;
+  let aboveThresholdSince = null;
 
   let lastClosePerfTime = 0;
   let lastCloseWallTime = null;
@@ -245,17 +229,14 @@
   const thresholdLine = document.getElementById('thresholdLine');
   const thresholdRange = document.getElementById('thresholdRange');
   const thresholdVal = document.getElementById('thresholdVal');
-  const minHitMsRange = document.getElementById('minHitMsRange');
-  const minHitMsVal = document.getElementById('minHitMsVal');
-  const maxHitMsRange = document.getElementById('maxHitMsRange');
-  const maxHitMsVal = document.getElementById('maxHitMsVal');
+  const holdMsRange = document.getElementById('holdMsRange');
+  const holdMsVal = document.getElementById('holdMsVal');
   const minCycleRange = document.getElementById('minCycleRange');
   const minCycleVal = document.getElementById('minCycleVal');
-  const liveVibText = document.getElementById('liveVibText');
+  const liveMagText = document.getElementById('liveMagText');
   const maxPeakText = document.getElementById('maxPeakText');
-  const liveHitMsEl = document.getElementById('liveHitMs');
-  const maxHitMsEl = document.getElementById('maxHitMsEl') || document.getElementById('maxHitMs');
-  const lastCloseMsEl = document.getElementById('lastCloseMs');
+  const rawFieldText = document.getElementById('rawFieldText');
+  const deltaUtText = document.getElementById('deltaUtText');
   const statusBadge = document.getElementById('statusBadge');
   const pauseBanner = document.getElementById('pauseBanner');
   const mainCard = document.getElementById('mainCard');
@@ -278,22 +259,13 @@
     recordedMaxPeak = 0;
     maxPeakText.textContent = '0%';
     maxMarker.style.left = '0%';
-
-    maxHitDurationMs = 0;
-    maxHitMsEl.textContent = '0 ms';
-    if (pulseStartPerf === null) {
-      liveHitMsEl.textContent = '0 ms';
-    }
   }
 
   updateThresholdMarker();
 
   thresholdRange.addEventListener('input', updateThresholdMarker);
-  minHitMsRange.addEventListener('input', () => {
-    minHitMsVal.textContent = parseInt(minHitMsRange.value, 10) + ' ms';
-  });
-  maxHitMsRange.addEventListener('input', () => {
-    maxHitMsVal.textContent = parseInt(maxHitMsRange.value, 10) + ' ms';
+  holdMsRange.addEventListener('input', () => {
+    holdMsVal.textContent = parseInt(holdMsRange.value, 10) + ' ms';
   });
   minCycleRange.addEventListener('input', () => {
     minCycleVal.textContent = parseFloat(minCycleRange.value).toFixed(1) + ' s';
@@ -303,8 +275,8 @@
   meterContainer.addEventListener('click', clearPeakMarker);
 
   btnStart.addEventListener('click', async () => {
-    if (!isRunning) await startSensor();
-    else stopSensor();
+    if (!isRunning) await startMagnetometer();
+    else stopMagnetometer();
   });
 
   btnReset.addEventListener('click', () => {
@@ -333,12 +305,11 @@
   function resetAll() {
     lastClosePerfTime = 0;
     lastCloseWallTime = null;
-    pulseStartPerf = null;
-    smoothedVib = 0;
+    aboveThresholdSince = null;
+    smoothedMag = 0;
     cycleCount = 0;
     cyclesHistory = [];
     pausesHistory = [];
-    lastCloseMsEl.textContent = '--';
     clearPeakMarker();
 
     lastCycleEl.innerHTML = '0.00 <span style="font-size:1.2rem;">s</span>';
@@ -351,30 +322,47 @@
     pauseLogEl.innerHTML = '';
   }
 
-  async function startSensor() {
-    if (!window.DeviceMotionEvent) {
-      alert('Este dispositivo no soporta el sensor de movimiento.');
+  async function requestMagnetometerPermissionIfNeeded() {
+    if (navigator.permissions && navigator.permissions.query) {
+      try {
+        const res = await navigator.permissions.query({ name: 'magnetometer' });
+        if (res.state === 'denied') {
+          throw new Error('Permiso de magnetómetro denegado por el navegador.');
+        }
+      } catch (_) {
+        // Algunos navegadores no listan 'magnetometer' en permissions.query; continuamos
+      }
+    }
+  }
+
+  async function startMagnetometer() {
+    if (!('Magnetometer' in window)) {
+      alert('Este navegador o dispositivo no expone la API Magnetometer. Prueba en Chrome/Edge Android o revisa si los sensores genéricos están habilitados.');
       return;
     }
 
     try {
-      if (typeof DeviceMotionEvent.requestPermission === 'function') {
-        const perm = await DeviceMotionEvent.requestPermission();
-        if (perm !== 'granted') {
-          alert('Permiso de movimiento denegado.');
-          return;
-        }
-      }
+      await requestMagnetometerPermissionIfNeeded();
 
-      hasPrevAccel = false;
-      pulseStartPerf = null;
-      smoothedVib = 0;
-      window.addEventListener('devicemotion', onMotion, { passive: true });
+      magSensor = new window.Magnetometer({ frequency: 60 });
+      prevMag = null;
+      smoothedMag = 0;
+      aboveThresholdSince = null;
+
+      magSensor.addEventListener('reading', onMagReading);
+      magSensor.addEventListener('error', (event) => {
+        statusBadge.textContent = 'Error de sensor';
+        statusBadge.style.color = 'var(--danger)';
+        alert('Error en magnetómetro: ' + (event.error ? event.error.message : 'no disponible'));
+        stopMagnetometer();
+      });
+
+      magSensor.start();
       isRunning = true;
 
-      btnStart.textContent = 'Detener Sensor';
+      btnStart.textContent = 'Detener Magnetómetro';
       btnStart.classList.add('active');
-      statusBadge.textContent = 'Midiendo duración';
+      statusBadge.textContent = 'Magnetómetro activo';
       statusBadge.style.color = 'var(--accent)';
       if (lastClosePerfTime === 0) {
         liveCycleElapsedEl.textContent = 'Esperando primer cierre para iniciar ciclo...';
@@ -383,109 +371,99 @@
       startUiTicker();
       requestWakeLock();
     } catch (err) {
-      alert('Error al iniciar sensor: ' + err.message);
+      alert('No se pudo iniciar el magnetómetro: ' + err.message);
     }
   }
 
-  function stopSensor() {
+  function stopMagnetometer() {
     isRunning = false;
-    pulseStartPerf = null;
+    aboveThresholdSince = null;
     clearInterval(uiTimer);
-    window.removeEventListener('devicemotion', onMotion);
 
-    btnStart.textContent = 'Iniciar Sensor';
+    if (magSensor) {
+      try { magSensor.stop(); } catch (_) {}
+      magSensor = null;
+    }
+
+    btnStart.textContent = 'Iniciar Magnetómetro';
     btnStart.classList.remove('active');
     statusBadge.textContent = 'Detenido';
     statusBadge.style.color = 'var(--muted)';
     meterFill.style.width = '0%';
-    liveVibText.textContent = '0%';
-    liveHitMsEl.textContent = '0 ms';
+    liveMagText.textContent = '0%';
+    rawFieldText.textContent = 'Campo: -- μT';
+    deltaUtText.textContent = 'ΔB: 0.0 μT';
     pauseBanner.classList.remove('active');
     if (wakeLock) wakeLock.release();
   }
 
-  function onMotion(event) {
-    if (!isRunning) return;
+  function onMagReading() {
+    if (!isRunning || !magSensor) return;
 
-    const acc = (event.acceleration && event.acceleration.x !== null)
-      ? event.acceleration
-      : event.accelerationIncludingGravity;
+    const x = magSensor.x;
+    const y = magSensor.y;
+    const z = magSensor.z;
+    if (x === null || y === null || z === null) return;
 
-    if (!acc || acc.x === null || acc.y === null || acc.z === null) return;
+    const totalUt = Math.sqrt(x * x + y * y + z * z);
+    rawFieldText.textContent = `Campo: ${totalUt.toFixed(1)} μT`;
 
-    if (!hasPrevAccel) {
-      prevAccel = { x: acc.x, y: acc.y, z: acc.z };
-      hasPrevAccel = true;
+    if (prevMag === null) {
+      prevMag = { x, y, z };
       return;
     }
 
-    const dx = acc.x - prevAccel.x;
-    const dy = acc.y - prevAccel.y;
-    const dz = acc.z - prevAccel.z;
-    prevAccel = { x: acc.x, y: acc.y, z: acc.z };
+    // Cambio vectorial brusco en microteslas (ΔB)
+    const dx = x - prevMag.x;
+    const dy = y - prevMag.y;
+    const dz = z - prevMag.z;
+    prevMag = { x, y, z };
 
-    const deltaMag = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const rawVib = Math.min(MAX_SCALE, deltaMag * 12);
+    const deltaUt = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    deltaUtText.textContent = `ΔB: ${deltaUt.toFixed(2)} μT`;
 
-    smoothedVib = smoothedVib * 0.55 + rawVib * 0.45;
-    const vibValue = Math.round(smoothedVib);
+    const rawPercent = Math.min(MAX_SCALE, deltaUt * UT_TO_SCALE);
+    smoothedMag = smoothedMag * 0.55 + rawPercent * 0.45;
+    const magValue = Math.round(smoothedMag);
 
-    const barPercent = Math.min(100, (vibValue / MAX_SCALE) * 100);
+    const barPercent = Math.min(100, (magValue / MAX_SCALE) * 100);
     meterFill.style.width = barPercent + '%';
-    liveVibText.textContent = vibValue + '%';
+    liveMagText.textContent = magValue + '%';
 
-    if (vibValue > recordedMaxPeak) {
-      recordedMaxPeak = vibValue;
+    if (magValue > recordedMaxPeak) {
+      recordedMaxPeak = magValue;
       maxPeakText.textContent = recordedMaxPeak + '%';
       maxMarker.style.left = Math.min(100, (recordedMaxPeak / MAX_SCALE) * 100) + '%';
     }
 
     const threshold = parseInt(thresholdRange.value, 10);
-    const minHitMs = parseInt(minHitMsRange.value, 10);
-    const maxHitMs = parseInt(maxHitMsRange.value, 10);
+    const holdMs = parseInt(holdMsRange.value, 10);
     const minCycleMs = parseFloat(minCycleRange.value) * 1000;
     const nowPerf = performance.now();
 
-    if (vibValue >= threshold) {
-      if (pulseStartPerf === null) {
-        pulseStartPerf = nowPerf;
-      }
-      const pulseDurMs = Math.round(nowPerf - pulseStartPerf);
-      liveHitMsEl.textContent = pulseDurMs + ' ms';
+    const pastMinCycle = (lastClosePerfTime === 0) || ((nowPerf - lastClosePerfTime) >= minCycleMs);
 
-      if (pulseDurMs > maxHitDurationMs) {
-        maxHitDurationMs = pulseDurMs;
-        maxHitMsEl.textContent = maxHitDurationMs + ' ms';
+    if (magValue >= threshold) {
+      if (aboveThresholdSince === null) {
+        aboveThresholdSince = nowPerf;
       }
+      const heldDuration = nowPerf - aboveThresholdSince;
 
-      // Si supera la duración máxima configurada, es vibración continua/ruido largo, no un golpe de cierre
-      if (pulseDurMs > maxHitMs) {
-        pulseStartPerf = null;
-        liveHitMsEl.textContent = '0 ms';
+      if (heldDuration >= holdMs && pastMinCycle) {
+        aboveThresholdSince = null;
+        onMoldClose(nowPerf, new Date());
       }
     } else {
-      // El pulso terminó al bajar del umbral: evaluamos su duración total
-      if (pulseStartPerf !== null) {
-        const finalPulseMs = Math.round(nowPerf - pulseStartPerf);
-        pulseStartPerf = null;
-        liveHitMsEl.textContent = '0 ms';
-
-        const pastMinCycle = (lastClosePerfTime === 0) || ((nowPerf - lastClosePerfTime) >= minCycleMs);
-
-        if (finalPulseMs >= minHitMs && finalPulseMs <= maxHitMs && pastMinCycle) {
-          lastCloseMsEl.textContent = finalPulseMs + ' ms';
-          onMoldClose(nowPerf, new Date(), finalPulseMs);
-        }
-      }
+      aboveThresholdSince = null;
     }
   }
 
-  function onMoldClose(nowPerf, nowDate, closeDurMs) {
+  function onMoldClose(nowPerf, nowDate) {
     if (lastClosePerfTime === 0) {
       lastClosePerfTime = nowPerf;
       lastCloseWallTime = nowDate;
       pauseBanner.classList.remove('active');
-      statusBadge.textContent = `Ciclo iniciado (${closeDurMs} ms)`;
+      statusBadge.textContent = 'Ciclo iniciado (Cierre 1)';
       statusBadge.style.color = 'var(--accent)';
       flashCard();
       return;
@@ -525,13 +503,13 @@
       const cItem = document.createElement('div');
       cItem.className = 'list-item';
       cItem.innerHTML = `
-        <span>Ciclo #${cycleCount} (${formatClock(nowDate)} · ${closeDurMs}ms)</span>
+        <span>Ciclo #${cycleCount} (${formatClock(nowDate)})</span>
         <strong>${elapsedSec.toFixed(2)} s</strong>
       `;
       cycleLogEl.appendChild(cItem);
 
       pauseBanner.classList.remove('active');
-      statusBadge.textContent = `Cierre detectado (${closeDurMs} ms)`;
+      statusBadge.textContent = 'Cierre detectado';
       statusBadge.style.color = 'var(--accent)';
       flashCard();
     }
@@ -543,18 +521,7 @@
   function startUiTicker() {
     clearInterval(uiTimer);
     uiTimer = setInterval(() => {
-      if (!isRunning) return;
-
-      if (pulseStartPerf !== null) {
-        const curMs = Math.round(performance.now() - pulseStartPerf);
-        liveHitMsEl.textContent = curMs + ' ms';
-        if (curMs > maxHitDurationMs) {
-          maxHitDurationMs = curMs;
-          maxHitMsEl.textContent = maxHitDurationMs + ' ms';
-        }
-      }
-
-      if (lastClosePerfTime === 0) return;
+      if (!isRunning || lastClosePerfTime === 0) return;
 
       const currentSec = (performance.now() - lastClosePerfTime) / 1000;
       const pauseLimitSec = getPauseThresholdSec();
@@ -567,7 +534,7 @@
       } else {
         liveCycleElapsedEl.textContent = `Tiempo transcurrido desde último cierre: ${currentSec.toFixed(1)} s`;
       }
-    }, 100);
+    }, 250);
   }
 
   function flashCard() {
