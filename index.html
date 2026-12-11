@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Monitor de Ciclo por Cierre - v0.7</title>
+  <title>Monitor de Ciclo por Giroscopio - v0.9</title>
   <style>
     :root {
       --bg: #121417;
@@ -52,13 +52,11 @@
       background: linear-gradient(90deg, #00e676, #ffab00, #ff5252);
       transition: width 0.03s linear;
     }
-    /* Marcador que sube con el máximo alcanzado */
     .max-marker {
       position: absolute; top: 0; bottom: 0; width: 3px;
       background: var(--blue); box-shadow: 0 0 8px var(--blue); z-index: 2;
       transition: left 0.05s linear;
     }
-    /* Umbral manual de disparo */
     .threshold-line {
       position: absolute; top: 0; bottom: 0; width: 3px;
       background: #ffffff; box-shadow: 0 0 6px #fff; z-index: 3;
@@ -104,7 +102,7 @@
 </head>
 <body>
 
-  <h1>🔨 Ciclo por Cierre (v0.7)</h1>
+  <h1>🧭 Ciclo por Giroscopio (v0.9)</h1>
 
   <div class="pause-banner" id="pauseBanner">
     ⏸️ PAUSA DETECTADA (≥ 5 ciclos sin cierre) — No afecta el promedio de ciclo
@@ -132,10 +130,10 @@
     </div>
   </div>
 
-  <!-- Medidor con Marcador de Máximo Ascendente -->
+  <!-- Medidor Giroscópico -->
   <div class="card">
     <div class="control-header">
-      <span>Actual: <strong id="liveVibText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
+      <span>Giro: <strong id="liveGyroText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
       <span id="statusBadge" style="color: var(--muted);">Detenido</span>
     </div>
 
@@ -147,18 +145,26 @@
 
     <div class="control-group">
       <div class="control-header">
-        <label for="thresholdRange">Umbral de Cierre (Línea blanca · 0–250%)</label>
+        <label for="thresholdRange">Umbral de Cierre (0–250%)</label>
         <strong id="thresholdVal">80%</strong>
       </div>
       <input type="range" id="thresholdRange" min="10" max="250" step="5" value="80">
     </div>
 
+    <div class="control-group">
+      <div class="control-header">
+        <label for="holdMsRange">Persistencia del golpe</label>
+        <strong id="holdMsVal">40 ms</strong>
+      </div>
+      <input type="range" id="holdMsRange" min="0" max="250" step="10" value="40">
+    </div>
+
     <div class="control-group" style="margin-bottom:0;">
       <div class="control-header">
-        <label for="cooldownRange">Anti-rebote del golpe (s)</label>
-        <strong id="cooldownVal">1.5 s</strong>
+        <label for="minCycleRange">Ciclo mínimo válido</label>
+        <strong id="minCycleVal">4.0 s</strong>
       </div>
-      <input type="range" id="cooldownRange" min="0.3" max="6.0" step="0.1" value="1.5">
+      <input type="range" id="minCycleRange" min="0.5" max="30.0" step="0.5" value="4.0">
     </div>
   </div>
 
@@ -188,11 +194,9 @@
   let wakeLock = null;
   let uiTimer = null;
 
-  let prevAccel = { x: 0, y: 0, z: 0 };
-  let hasPrevAccel = false;
-
-  // Marcador de máximo alcanzado a medida que sube
+  let smoothedGyro = 0;
   let recordedMaxPeak = 0;
+  let aboveThresholdSince = null;
 
   let lastClosePerfTime = 0;
   let lastCloseWallTime = null;
@@ -210,9 +214,11 @@
   const thresholdLine = document.getElementById('thresholdLine');
   const thresholdRange = document.getElementById('thresholdRange');
   const thresholdVal = document.getElementById('thresholdVal');
-  const cooldownRange = document.getElementById('cooldownRange');
-  const cooldownVal = document.getElementById('cooldownVal');
-  const liveVibText = document.getElementById('liveVibText');
+  const holdMsRange = document.getElementById('holdMsRange');
+  const holdMsVal = document.getElementById('holdMsVal');
+  const minCycleRange = document.getElementById('minCycleRange');
+  const minCycleVal = document.getElementById('minCycleVal');
+  const liveGyroText = document.getElementById('liveGyroText');
   const maxPeakText = document.getElementById('maxPeakText');
   const statusBadge = document.getElementById('statusBadge');
   const pauseBanner = document.getElementById('pauseBanner');
@@ -241,8 +247,11 @@
   updateThresholdMarker();
 
   thresholdRange.addEventListener('input', updateThresholdMarker);
-  cooldownRange.addEventListener('input', () => {
-    cooldownVal.textContent = parseFloat(cooldownRange.value).toFixed(1) + ' s';
+  holdMsRange.addEventListener('input', () => {
+    holdMsVal.textContent = parseInt(holdMsRange.value, 10) + ' ms';
+  });
+  minCycleRange.addEventListener('input', () => {
+    minCycleVal.textContent = parseFloat(minCycleRange.value).toFixed(1) + ' s';
   });
 
   btnClearPeak.addEventListener('click', clearPeakMarker);
@@ -279,6 +288,8 @@
   function resetAll() {
     lastClosePerfTime = 0;
     lastCloseWallTime = null;
+    aboveThresholdSince = null;
+    smoothedGyro = 0;
     cycleCount = 0;
     cyclesHistory = [];
     pausesHistory = [];
@@ -296,7 +307,7 @@
 
   async function startSensor() {
     if (!window.DeviceMotionEvent) {
-      alert('Este dispositivo no soporta el sensor de movimiento.');
+      alert('Este dispositivo no soporta sensores de movimiento.');
       return;
     }
 
@@ -309,13 +320,14 @@
         }
       }
 
-      hasPrevAccel = false;
+      aboveThresholdSince = null;
+      smoothedGyro = 0;
       window.addEventListener('devicemotion', onMotion, { passive: true });
       isRunning = true;
 
       btnStart.textContent = 'Detener Sensor';
       btnStart.classList.add('active');
-      statusBadge.textContent = 'Listo (Cierre a Cierre)';
+      statusBadge.textContent = 'Giroscopio activo';
       statusBadge.style.color = 'var(--accent)';
       if (lastClosePerfTime === 0) {
         liveCycleElapsedEl.textContent = 'Esperando primer cierre para iniciar ciclo...';
@@ -324,12 +336,13 @@
       startUiTicker();
       requestWakeLock();
     } catch (err) {
-      alert('Error al iniciar sensor: ' + err.message);
+      alert('Error al iniciar giroscopio: ' + err.message);
     }
   }
 
   function stopSensor() {
     isRunning = false;
+    aboveThresholdSince = null;
     clearInterval(uiTimer);
     window.removeEventListener('devicemotion', onMotion);
 
@@ -338,7 +351,7 @@
     statusBadge.textContent = 'Detenido';
     statusBadge.style.color = 'var(--muted)';
     meterFill.style.width = '0%';
-    liveVibText.textContent = '0%';
+    liveGyroText.textContent = '0%';
     pauseBanner.classList.remove('active');
     if (wakeLock) wakeLock.release();
   }
@@ -346,44 +359,49 @@
   function onMotion(event) {
     if (!isRunning) return;
 
-    const acc = (event.acceleration && event.acceleration.x !== null)
-      ? event.acceleration
-      : event.accelerationIncludingGravity;
+    const rot = event.rotationRate;
+    if (!rot || rot.alpha === null || rot.beta === null || rot.gamma === null) return;
 
-    if (!acc || acc.x === null || acc.y === null || acc.z === null) return;
+    // Magnitud de velocidad angular (grados/segundo en alpha, beta, gamma)
+    const rotMag = Math.sqrt(
+      rot.alpha * rot.alpha +
+      rot.beta * rot.beta +
+      rot.gamma * rot.gamma
+    );
 
-    if (!hasPrevAccel) {
-      prevAccel = { x: acc.x, y: acc.y, z: acc.z };
-      hasPrevAccel = true;
-      return;
-    }
+    const rawGyro = Math.min(MAX_SCALE, rotMag * 2.5);
+    smoothedGyro = smoothedGyro * 0.5 + rawGyro * 0.5;
+    const gyroValue = Math.round(smoothedGyro);
 
-    const dx = acc.x - prevAccel.x;
-    const dy = acc.y - prevAccel.y;
-    const dz = acc.z - prevAccel.z;
-    prevAccel = { x: acc.x, y: acc.y, z: acc.z };
-
-    const deltaMag = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const vibValue = Math.min(MAX_SCALE, Math.round(deltaMag * 12));
-    const barPercent = Math.min(100, (vibValue / MAX_SCALE) * 100);
-
+    const barPercent = Math.min(100, (gyroValue / MAX_SCALE) * 100);
     meterFill.style.width = barPercent + '%';
-    liveVibText.textContent = vibValue + '%';
+    liveGyroText.textContent = gyroValue + '%';
 
-    // Ir subiendo el marcador azul a medida que supera el máximo previo
-    if (vibValue > recordedMaxPeak) {
-      recordedMaxPeak = vibValue;
+    if (gyroValue > recordedMaxPeak) {
+      recordedMaxPeak = gyroValue;
       maxPeakText.textContent = recordedMaxPeak + '%';
       maxMarker.style.left = Math.min(100, (recordedMaxPeak / MAX_SCALE) * 100) + '%';
     }
 
     const threshold = parseInt(thresholdRange.value, 10);
+    const holdMs = parseInt(holdMsRange.value, 10);
+    const minCycleMs = parseFloat(minCycleRange.value) * 1000;
     const nowPerf = performance.now();
-    const antiBounceMs = parseFloat(cooldownRange.value) * 1000;
-    const inAntiBounce = (lastClosePerfTime > 0) && ((nowPerf - lastClosePerfTime) < antiBounceMs);
 
-    if (!inAntiBounce && vibValue >= threshold) {
-      onMoldClose(nowPerf, new Date());
+    const pastMinCycle = (lastClosePerfTime === 0) || ((nowPerf - lastClosePerfTime) >= minCycleMs);
+
+    if (gyroValue >= threshold) {
+      if (aboveThresholdSince === null) {
+        aboveThresholdSince = nowPerf;
+      }
+      const heldDuration = nowPerf - aboveThresholdSince;
+
+      if (heldDuration >= holdMs && pastMinCycle) {
+        aboveThresholdSince = null;
+        onMoldClose(nowPerf, new Date());
+      }
+    } else {
+      aboveThresholdSince = null;
     }
   }
 
