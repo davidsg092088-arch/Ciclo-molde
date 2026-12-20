@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Monitor de Ciclo por Magnetómetro</title>
+  <title>Monitor de Ciclo por Cierre - v0.8 Fusión</title>
   <style>
     :root {
       --bg: #121417;
@@ -42,10 +42,11 @@
     .stat-val.warn { color: var(--warn); }
     .stat-lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
 
-    .mag-readout {
-      display: flex; justify-content: space-between; font-size: 0.78rem;
-      color: var(--muted); background: #15181d; padding: 6px 10px;
-      border-radius: 8px; margin-bottom: 8px; font-variant-numeric: tabular-nums;
+    .sensor-strip {
+      display: flex; justify-content: space-between; gap: 8px;
+      font-size: 0.78rem; color: var(--muted); background: #15181d;
+      padding: 6px 10px; border-radius: 8px; margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
     }
 
     .meter-container {
@@ -56,7 +57,7 @@
     .meter-fill {
       height: 100%; width: 0%;
       background: linear-gradient(90deg, #00e676, #ffab00, #ff5252);
-      transition: width 0.04s linear;
+      transition: width 0.03s linear;
     }
     .max-marker {
       position: absolute; top: 0; bottom: 0; width: 3px;
@@ -108,10 +109,10 @@
 </head>
 <body>
 
-  <h1>🧲 Ciclo por Magnetómetro</h1>
+  <h1>🔨 Ciclo por Cierre (v0.8 Fusión)</h1>
 
   <div class="pause-banner" id="pauseBanner">
-    ⏸️ PAUSA DETECTADA (≥ 5 ciclos sin cierre) — No afecta el promedio de ciclo
+    ⏸️ PAUSA DETECTADA (&gt; 2.5 min sin cierre) — No afecta el promedio de ciclo
   </div>
 
   <!-- Pantalla Principal -->
@@ -136,43 +137,44 @@
     </div>
   </div>
 
-  <!-- Medidor Magnético -->
+  <!-- Medidor Estabilizado (Acelerómetro + Giroscopio) -->
   <div class="card">
     <div class="control-header">
-      <span>Cambio Mag: <strong id="liveMagText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
+      <span>Fusión: <strong id="liveVibText" style="color:var(--accent);">0%</strong> · <span style="color:var(--blue);">Máx: <strong id="maxPeakText">0%</strong></span></span>
       <span id="statusBadge" style="color: var(--muted);">Detenido</span>
     </div>
 
-    <div class="mag-readout">
-      <span id="rawFieldText">Campo: -- μT</span>
-      <span id="deltaUtText">ΔB: 0.0 μT</span>
+    <div class="sensor-strip">
+      <span>Acel: <strong id="accelReadout">0%</strong></span>
+      <span>Giro: <strong id="gyroReadout">0%</strong></span>
+      <span>Pausa: <strong>&gt; 2.5 min</strong></span>
     </div>
 
     <div class="meter-container" id="meterContainer" title="Toca para limpiar marcador máximo">
       <div class="meter-fill" id="meterFill"></div>
       <div class="max-marker" id="maxMarker" style="left: 0%;"></div>
-      <div class="threshold-line" id="thresholdLine" style="left: 32%;"></div>
+      <div class="threshold-line" id="thresholdLine" style="left: 36%;"></div>
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <label for="thresholdRange">Umbral de Cambio Magnético (0–250%)</label>
-        <strong id="thresholdVal">80%</strong>
+        <label for="thresholdRange">Umbral de Cierre (0–250%)</label>
+        <strong id="thresholdVal">90%</strong>
       </div>
-      <input type="range" id="thresholdRange" min="10" max="250" step="5" value="80">
+      <input type="range" id="thresholdRange" min="10" max="250" step="5" value="90">
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <label for="holdMsRange">Persistencia del cambio (evita picos sueltos)</label>
+        <label for="holdMsRange">Persistencia del golpe (evita picos sueltos)</label>
         <strong id="holdMsVal">50 ms</strong>
       </div>
-      <input type="range" id="holdMsRange" min="0" max="300" step="10" value="50">
+      <input type="range" id="holdMsRange" min="0" max="250" step="10" value="50">
     </div>
 
     <div class="control-group" style="margin-bottom:0;">
       <div class="control-header">
-        <label for="minCycleRange">Ciclo mínimo válido (s)</label>
+        <label for="minCycleRange">Ciclo mínimo válido (ignora aperturas/rebotes)</label>
         <strong id="minCycleVal">4.0 s</strong>
       </div>
       <input type="range" id="minCycleRange" min="0.5" max="30.0" step="0.5" value="4.0">
@@ -181,7 +183,7 @@
 
   <!-- Botones -->
   <div class="btn-grid">
-    <button id="btnStart">Iniciar Magnetómetro</button>
+    <button id="btnStart">Iniciar Sensor</button>
     <button id="btnClearPeak">Limpiar Marcador Máx</button>
     <button id="btnReset">Reiniciar Todo</button>
   </div>
@@ -194,22 +196,23 @@
 
   <!-- Log de Pausas -->
   <div class="card">
-    <div class="stat-lbl" style="margin-bottom:6px; color: var(--warn);">Log de Pausas (≥ 5 ciclos)</div>
+    <div class="stat-lbl" style="margin-bottom:6px; color: var(--warn);">Log de Pausas (&gt; 2.5 min)</div>
     <div class="list-box" id="pauseLog"></div>
   </div>
 
 <script>
   const MAX_SCALE = 250;
-  // Escala: 10 μT de cambio brusco ≈ 100% en el medidor (ajustable según qué tan cerca esté el molde)
-  const UT_TO_SCALE = 10;
+  const PAUSE_THRESHOLD_SEC = 150; // 2.5 minutos
 
   let isRunning = false;
   let wakeLock = null;
   let uiTimer = null;
-  let magSensor = null;
 
-  let prevMag = null;
-  let smoothedMag = 0;
+  let prevAccel = { x: 0, y: 0, z: 0 };
+  let hasPrevAccel = false;
+  let smoothedFusion = 0;
+  let gyroAvailable = false;
+
   let recordedMaxPeak = 0;
   let aboveThresholdSince = null;
 
@@ -233,10 +236,10 @@
   const holdMsVal = document.getElementById('holdMsVal');
   const minCycleRange = document.getElementById('minCycleRange');
   const minCycleVal = document.getElementById('minCycleVal');
-  const liveMagText = document.getElementById('liveMagText');
+  const liveVibText = document.getElementById('liveVibText');
   const maxPeakText = document.getElementById('maxPeakText');
-  const rawFieldText = document.getElementById('rawFieldText');
-  const deltaUtText = document.getElementById('deltaUtText');
+  const accelReadout = document.getElementById('accelReadout');
+  const gyroReadout = document.getElementById('gyroReadout');
   const statusBadge = document.getElementById('statusBadge');
   const pauseBanner = document.getElementById('pauseBanner');
   const mainCard = document.getElementById('mainCard');
@@ -275,8 +278,8 @@
   meterContainer.addEventListener('click', clearPeakMarker);
 
   btnStart.addEventListener('click', async () => {
-    if (!isRunning) await startMagnetometer();
-    else stopMagnetometer();
+    if (!isRunning) await startSensor();
+    else stopSensor();
   });
 
   btnReset.addEventListener('click', () => {
@@ -294,19 +297,11 @@
     return `${mins}m ${rem}s`;
   }
 
-  function getPauseThresholdSec() {
-    if (cyclesHistory.length > 0) {
-      const avg = cyclesHistory.reduce((a, b) => a + b, 0) / cyclesHistory.length;
-      return avg * 5;
-    }
-    return 100;
-  }
-
   function resetAll() {
     lastClosePerfTime = 0;
     lastCloseWallTime = null;
     aboveThresholdSince = null;
-    smoothedMag = 0;
+    smoothedFusion = 0;
     cycleCount = 0;
     cyclesHistory = [];
     pausesHistory = [];
@@ -322,47 +317,31 @@
     pauseLogEl.innerHTML = '';
   }
 
-  async function requestMagnetometerPermissionIfNeeded() {
-    if (navigator.permissions && navigator.permissions.query) {
-      try {
-        const res = await navigator.permissions.query({ name: 'magnetometer' });
-        if (res.state === 'denied') {
-          throw new Error('Permiso de magnetómetro denegado por el navegador.');
-        }
-      } catch (_) {
-        // Algunos navegadores no listan 'magnetometer' en permissions.query; continuamos
-      }
-    }
-  }
-
-  async function startMagnetometer() {
-    if (!('Magnetometer' in window)) {
-      alert('Este navegador o dispositivo no expone la API Magnetometer. Prueba en Chrome/Edge Android o revisa si los sensores genéricos están habilitados.');
+  async function startSensor() {
+    if (!window.DeviceMotionEvent) {
+      alert('Este dispositivo no soporta el sensor de movimiento.');
       return;
     }
 
     try {
-      await requestMagnetometerPermissionIfNeeded();
+      if (typeof DeviceMotionEvent.requestPermission === 'function') {
+        const perm = await DeviceMotionEvent.requestPermission();
+        if (perm !== 'granted') {
+          alert('Permiso de movimiento denegado.');
+          return;
+        }
+      }
 
-      magSensor = new window.Magnetometer({ frequency: 60 });
-      prevMag = null;
-      smoothedMag = 0;
+      hasPrevAccel = false;
+      gyroAvailable = false;
       aboveThresholdSince = null;
-
-      magSensor.addEventListener('reading', onMagReading);
-      magSensor.addEventListener('error', (event) => {
-        statusBadge.textContent = 'Error de sensor';
-        statusBadge.style.color = 'var(--danger)';
-        alert('Error en magnetómetro: ' + (event.error ? event.error.message : 'no disponible'));
-        stopMagnetometer();
-      });
-
-      magSensor.start();
+      smoothedFusion = 0;
+      window.addEventListener('devicemotion', onMotion, { passive: true });
       isRunning = true;
 
-      btnStart.textContent = 'Detener Magnetómetro';
+      btnStart.textContent = 'Detener Sensor';
       btnStart.classList.add('active');
-      statusBadge.textContent = 'Magnetómetro activo';
+      statusBadge.textContent = 'Listo (Fusión v0.8)';
       statusBadge.style.color = 'var(--accent)';
       if (lastClosePerfTime === 0) {
         liveCycleElapsedEl.textContent = 'Esperando primer cierre para iniciar ciclo...';
@@ -371,67 +350,76 @@
       startUiTicker();
       requestWakeLock();
     } catch (err) {
-      alert('No se pudo iniciar el magnetómetro: ' + err.message);
+      alert('Error al iniciar sensor: ' + err.message);
     }
   }
 
-  function stopMagnetometer() {
+  function stopSensor() {
     isRunning = false;
     aboveThresholdSince = null;
     clearInterval(uiTimer);
+    window.removeEventListener('devicemotion', onMotion);
 
-    if (magSensor) {
-      try { magSensor.stop(); } catch (_) {}
-      magSensor = null;
-    }
-
-    btnStart.textContent = 'Iniciar Magnetómetro';
+    btnStart.textContent = 'Iniciar Sensor';
     btnStart.classList.remove('active');
     statusBadge.textContent = 'Detenido';
     statusBadge.style.color = 'var(--muted)';
     meterFill.style.width = '0%';
-    liveMagText.textContent = '0%';
-    rawFieldText.textContent = 'Campo: -- μT';
-    deltaUtText.textContent = 'ΔB: 0.0 μT';
+    liveVibText.textContent = '0%';
+    accelReadout.textContent = '0%';
+    gyroReadout.textContent = '0%';
     pauseBanner.classList.remove('active');
     if (wakeLock) wakeLock.release();
   }
 
-  function onMagReading() {
-    if (!isRunning || !magSensor) return;
+  function onMotion(event) {
+    if (!isRunning) return;
 
-    const x = magSensor.x;
-    const y = magSensor.y;
-    const z = magSensor.z;
-    if (x === null || y === null || z === null) return;
+    const acc = (event.acceleration && event.acceleration.x !== null)
+      ? event.acceleration
+      : event.accelerationIncludingGravity;
 
-    const totalUt = Math.sqrt(x * x + y * y + z * z);
-    rawFieldText.textContent = `Campo: ${totalUt.toFixed(1)} μT`;
+    if (!acc || acc.x === null || acc.y === null || acc.z === null) return;
 
-    if (prevMag === null) {
-      prevMag = { x, y, z };
+    if (!hasPrevAccel) {
+      prevAccel = { x: acc.x, y: acc.y, z: acc.z };
+      hasPrevAccel = true;
       return;
     }
 
-    // Cambio vectorial brusco en microteslas (ΔB)
-    const dx = x - prevMag.x;
-    const dy = y - prevMag.y;
-    const dz = z - prevMag.z;
-    prevMag = { x, y, z };
+    const dx = acc.x - prevAccel.x;
+    const dy = acc.y - prevAccel.y;
+    const dz = acc.z - prevAccel.z;
+    prevAccel = { x: acc.x, y: acc.y, z: acc.z };
 
-    const deltaUt = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    deltaUtText.textContent = `ΔB: ${deltaUt.toFixed(2)} μT`;
+    const deltaMag = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const accelVal = Math.min(MAX_SCALE, deltaMag * 12);
 
-    const rawPercent = Math.min(MAX_SCALE, deltaUt * UT_TO_SCALE);
-    smoothedMag = smoothedMag * 0.55 + rawPercent * 0.45;
-    const magValue = Math.round(smoothedMag);
+    const rot = event.rotationRate;
+    let gyroVal = 0;
+    if (rot && rot.alpha !== null && rot.beta !== null && rot.gamma !== null) {
+      gyroAvailable = true;
+      const rotMag = Math.sqrt(rot.alpha * rot.alpha + rot.beta * rot.beta + rot.gamma * rot.gamma);
+      gyroVal = Math.min(MAX_SCALE, rotMag * 2.5);
+    }
 
-    const barPercent = Math.min(100, (magValue / MAX_SCALE) * 100);
+    // Fusión ponderada: acelerómetro como base y giroscopio como refuerzo/comparación
+    const rawFusion = gyroAvailable
+      ? Math.min(MAX_SCALE, accelVal * 0.72 + gyroVal * 0.28)
+      : accelVal;
+
+    smoothedFusion = smoothedFusion * 0.55 + rawFusion * 0.45;
+    const fusionValue = Math.round(smoothedFusion);
+
+    accelReadout.textContent = Math.round(accelVal) + '%';
+    gyroReadout.textContent = gyroAvailable ? (Math.round(gyroVal) + '%') : 'N/A';
+
+    const barPercent = Math.min(100, (fusionValue / MAX_SCALE) * 100);
     meterFill.style.width = barPercent + '%';
-    liveMagText.textContent = magValue + '%';
+    liveVibText.textContent = fusionValue + '%';
 
-    if (magValue > recordedMaxPeak) {
-      recordedMaxPeak = magValue;
+    if (fusionValue > recordedMaxPeak) {
+      recordedMaxPeak = fusionValue;
       maxPeakText.textContent = recordedMaxPeak + '%';
       maxMarker.style.left = Math.min(100, (recordedMaxPeak / MAX_SCALE) * 100) + '%';
     }
@@ -443,7 +431,10 @@
 
     const pastMinCycle = (lastClosePerfTime === 0) || ((nowPerf - lastClosePerfTime) >= minCycleMs);
 
-    if (magValue >= threshold) {
+    // Confirmación cruzada suave: si hay giroscopio activo y el acelerómetro es bajo, exigir un mínimo de giro
+    const crossCheckOk = !gyroAvailable || accelVal >= threshold * 0.55 || gyroVal >= threshold * 0.45;
+
+    if (fusionValue >= threshold && crossCheckOk) {
       if (aboveThresholdSince === null) {
         aboveThresholdSince = nowPerf;
       }
@@ -470,9 +461,8 @@
     }
 
     const elapsedSec = (nowPerf - lastClosePerfTime) / 1000;
-    const pauseThresholdSec = getPauseThresholdSec();
 
-    if (elapsedSec >= pauseThresholdSec) {
+    if (elapsedSec > PAUSE_THRESHOLD_SEC) {
       const startStr = lastCloseWallTime ? formatClock(lastCloseWallTime) : '--:--:--';
       const endStr = formatClock(nowDate);
       pausesHistory.push({ start: startStr, end: endStr, duration: elapsedSec });
@@ -524,11 +514,10 @@
       if (!isRunning || lastClosePerfTime === 0) return;
 
       const currentSec = (performance.now() - lastClosePerfTime) / 1000;
-      const pauseLimitSec = getPauseThresholdSec();
 
-      if (currentSec >= pauseLimitSec) {
+      if (currentSec > PAUSE_THRESHOLD_SEC) {
         pauseBanner.classList.add('active');
-        liveCycleElapsedEl.innerHTML = `En pausa: <strong style="color:var(--warn);">${formatDuration(currentSec)}</strong> (límite pausa: ${formatDuration(pauseLimitSec)})`;
+        liveCycleElapsedEl.innerHTML = `En pausa: <strong style="color:var(--warn);">${formatDuration(currentSec)}</strong> (límite: 2m 30s)`;
         statusBadge.textContent = 'En Pausa';
         statusBadge.style.color = 'var(--warn)';
       } else {
