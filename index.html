@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Monitor de Ciclo por Cierre - v0.8 Fusión</title>
+  <title>Monitor de Ciclo por Cierre - v0.8 Fusión + Calibración</title>
   <style>
     :root {
       --bg: #121417;
@@ -12,6 +12,7 @@
       --blue: #29b6f6;
       --warn: #ffab00;
       --danger: #ff5252;
+      --purple: #ce93d8;
       --text: #eceff1;
       --muted: #90a4ae;
     }
@@ -75,13 +76,30 @@
 
     .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     button {
-      padding: 13px 10px; border: none; border-radius: 10px; font-size: 0.88rem;
+      padding: 12px 10px; border: none; border-radius: 10px; font-size: 0.84rem;
       font-weight: 700; cursor: pointer; text-transform: uppercase;
     }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     #btnStart { background: var(--accent); color: #000; }
     #btnStart.active { background: var(--danger); color: #fff; }
     #btnClearPeak { background: var(--blue); color: #000; }
     #btnReset { background: #37474f; color: #fff; grid-column: span 2; }
+
+    /* Panel de calibración guiada */
+    .cal-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .cal-title { font-size: 0.92rem; font-weight: 700; color: var(--purple); }
+    .cal-badge { font-size: 0.74rem; padding: 3px 8px; border-radius: 999px; background: #15181d; color: var(--muted); }
+    .cal-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+    .cal-btn { background: #262c36; color: var(--text); padding: 10px 6px; font-size: 0.78rem; }
+    .cal-btn.done { background: rgba(0, 230, 118, 0.2); border: 1px solid var(--accent); color: var(--accent); }
+    .cal-btn.open-btn.done { background: rgba(255, 171, 0, 0.2); border: 1px solid var(--warn); color: var(--warn); }
+    .cal-summary {
+      background: #15181d; border-radius: 8px; padding: 9px 10px;
+      font-size: 0.8rem; color: var(--muted); line-height: 1.4; margin-bottom: 8px;
+    }
+    .cal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #btnApplyCal { background: var(--purple); color: #000; }
+    #btnClearCal { background: #2b323d; color: var(--text); }
 
     .pause-banner {
       background: rgba(255, 171, 0, 0.16); border: 1px solid var(--warn);
@@ -109,7 +127,7 @@
 </head>
 <body>
 
-  <h1>🔨 Ciclo por Cierre (v0.8 Fusión)</h1>
+  <h1>🔨 Ciclo por Cierre (v0.8 Fusión + Calibración)</h1>
 
   <div class="pause-banner" id="pauseBanner">
     ⏸️ PAUSA DETECTADA (&gt; 2.5 min sin cierre) — No afecta el promedio de ciclo
@@ -137,6 +155,29 @@
     </div>
   </div>
 
+  <!-- Calibración Inicial Guiada -->
+  <div class="card">
+    <div class="cal-header">
+      <span class="cal-title">🎯 Calibración Inicial (Fusión)</span>
+      <span class="cal-badge" id="calStatusBadge">Sin calibrar</span>
+    </div>
+
+    <div class="cal-steps">
+      <button class="cal-btn" id="btnCalFloor" disabled>1. Reposo (3s)</button>
+      <button class="cal-btn open-btn" id="btnCalOpen" disabled>2. Apertura (0/2)</button>
+      <button class="cal-btn" id="btnCalClose" disabled>3. Cierre (0/3)</button>
+    </div>
+
+    <div class="cal-summary" id="calSummary">
+      Inicia el sensor con el teléfono fijo (lejos de la estampadora). Captura reposo, 2 aperturas y 3 cierres para calcular umbral, pesos y ciclo mínimo.
+    </div>
+
+    <div class="cal-actions">
+      <button id="btnApplyCal" disabled>Aplicar Sugerencia</button>
+      <button id="btnClearCal">Limpiar Perfil</button>
+    </div>
+  </div>
+
   <!-- Medidor Estabilizado (Acelerómetro + Giroscopio) -->
   <div class="card">
     <div class="control-header">
@@ -147,7 +188,7 @@
     <div class="sensor-strip">
       <span>Acel: <strong id="accelReadout">0%</strong></span>
       <span>Giro: <strong id="gyroReadout">0%</strong></span>
-      <span>Pausa: <strong>&gt; 2.5 min</strong></span>
+      <span>Pesos: <strong id="weightsReadout">72/28</strong></span>
     </div>
 
     <div class="meter-container" id="meterContainer" title="Toca para limpiar marcador máximo">
@@ -203,6 +244,7 @@
 <script>
   const MAX_SCALE = 250;
   const PAUSE_THRESHOLD_SEC = 150; // 2.5 minutos
+  const STORAGE_KEY = 'molde_v08_fusion_cal_v1';
 
   let isRunning = false;
   let wakeLock = null;
@@ -213,8 +255,28 @@
   let smoothedFusion = 0;
   let gyroAvailable = false;
 
+  let currentAccelVal = 0;
+  let currentGyroVal = 0;
+  let currentFusionVal = 0;
+
+  let accelWeight = 0.72;
+  let gyroWeight = 0.28;
+
+  // Estado de calibración
+  let floorSamples = [];
+  let floorCollectingUntil = 0;
+  let floorAvg = null;
+  let openSamples = [];
+  let closeSamples = [];
+  let closeTimestamps = [];
+  let suggestedProfile = null;
+
   let recordedMaxPeak = 0;
   let aboveThresholdSince = null;
+  let activeEventStartPerf = null;
+  let activeEventPeak = 0;
+  let activeEventAccelPeak = 0;
+  let activeEventGyroPeak = 0;
 
   let lastClosePerfTime = 0;
   let lastCloseWallTime = null;
@@ -226,6 +288,15 @@
   const btnStart = document.getElementById('btnStart');
   const btnClearPeak = document.getElementById('btnClearPeak');
   const btnReset = document.getElementById('btnReset');
+  const btnCalFloor = document.getElementById('btnCalFloor');
+  const btnCalOpen = document.getElementById('btnCalOpen');
+  const btnCalClose = document.getElementById('btnCalClose');
+  const btnApplyCal = document.getElementById('btnApplyCal');
+  const btnClearCal = document.getElementById('btnClearCal');
+  const calStatusBadge = document.getElementById('calStatusBadge');
+  const calSummary = document.getElementById('calSummary');
+  const weightsReadout = document.getElementById('weightsReadout');
+
   const meterContainer = document.getElementById('meterContainer');
   const meterFill = document.getElementById('meterFill');
   const maxMarker = document.getElementById('maxMarker');
@@ -258,6 +329,10 @@
     thresholdLine.style.left = posPercent + '%';
   }
 
+  function updateWeightsLabel() {
+    weightsReadout.textContent = `${Math.round(accelWeight * 100)}/${Math.round(gyroWeight * 100)}`;
+  }
+
   function clearPeakMarker() {
     recordedMaxPeak = 0;
     maxPeakText.textContent = '0%';
@@ -265,6 +340,8 @@
   }
 
   updateThresholdMarker();
+  updateWeightsLabel();
+  loadSavedProfile();
 
   thresholdRange.addEventListener('input', updateThresholdMarker);
   holdMsRange.addEventListener('input', () => {
@@ -286,6 +363,219 @@
     resetAll();
   });
 
+  btnCalFloor.addEventListener('click', () => {
+    if (!isRunning) return;
+    floorSamples = [];
+    floorCollectingUntil = performance.now() + 3000;
+    calStatusBadge.textContent = 'Midiendo reposo...';
+    calStatusBadge.style.color = 'var(--blue)';
+    btnCalFloor.disabled = true;
+  });
+
+  btnCalOpen.addEventListener('click', () => {
+    if (!isRunning || openSamples.length >= 2) return;
+    const sample = captureEventSample();
+    openSamples.push(sample);
+    evaluateCalibration();
+  });
+
+  btnCalClose.addEventListener('click', () => {
+    if (!isRunning || closeSamples.length >= 3) return;
+    const nowPerf = performance.now();
+    const sample = captureEventSample();
+    closeSamples.push(sample);
+    closeTimestamps.push(nowPerf);
+    evaluateCalibration();
+  });
+
+  btnApplyCal.addEventListener('click', () => {
+    if (!suggestedProfile) return;
+
+    accelWeight = suggestedProfile.accelWeight;
+    gyroWeight = suggestedProfile.gyroWeight;
+    updateWeightsLabel();
+
+    thresholdRange.value = suggestedProfile.threshold;
+    updateThresholdMarker();
+
+    holdMsRange.value = suggestedProfile.holdMs;
+    holdMsVal.textContent = suggestedProfile.holdMs + ' ms';
+
+    minCycleRange.value = suggestedProfile.minCycleSec.toFixed(1);
+    minCycleVal.textContent = suggestedProfile.minCycleSec.toFixed(1) + ' s';
+
+    saveProfile();
+    calStatusBadge.textContent = 'Perfil aplicado';
+    calStatusBadge.style.color = 'var(--accent)';
+  });
+
+  btnClearCal.addEventListener('click', () => {
+    floorSamples = [];
+    floorCollectingUntil = 0;
+    floorAvg = null;
+    openSamples = [];
+    closeSamples = [];
+    closeTimestamps = [];
+    suggestedProfile = null;
+    accelWeight = 0.72;
+    gyroWeight = 0.28;
+    updateWeightsLabel();
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    refreshCalibrationUi();
+  });
+
+  function captureEventSample() {
+    const useActive = activeEventPeak > 0;
+    return {
+      fusion: useActive ? activeEventPeak : Math.max(currentFusionVal, recordedMaxPeak),
+      accel: useActive ? activeEventAccelPeak : currentAccelVal,
+      gyro: useActive ? activeEventGyroPeak : currentGyroVal,
+      durMs: activeEventStartPerf ? Math.round(performance.now() - activeEventStartPerf) : 50
+    };
+  }
+
+  function evaluateCalibration() {
+    if (openSamples.length >= 2 && closeSamples.length >= 3) {
+      const maxOpen = Math.max(...openSamples.map(s => s.fusion));
+      const minClose = Math.min(...closeSamples.map(s => s.fusion));
+      const floor = floorAvg ?? 0;
+
+      // Umbral sugerido entre techo de apertura y piso de cierre (respetando piso de reposo)
+      let suggestedThreshold;
+      if (minClose > maxOpen) {
+        suggestedThreshold = Math.round((maxOpen + minClose) / 2);
+      } else {
+        suggestedThreshold = Math.round(Math.max(floor + 20, minClose * 0.92));
+      }
+      suggestedThreshold = Math.min(250, Math.max(15, Math.round(suggestedThreshold / 5) * 5));
+
+      // Peso relativo según separación entre cierre y apertura en cada canal
+      const openAccelAvg = openSamples.reduce((a, b) => a + b.accel, 0) / openSamples.length;
+      const closeAccelAvg = closeSamples.reduce((a, b) => a + b.accel, 0) / closeSamples.length;
+      const openGyroAvg = openSamples.reduce((a, b) => a + b.gyro, 0) / openSamples.length;
+      const closeGyroAvg = closeSamples.reduce((a, b) => a + b.gyro, 0) / closeSamples.length;
+
+      const accelSep = Math.max(1, closeAccelAvg - openAccelAvg);
+      const gyroSep = Math.max(1, closeGyroAvg - openGyroAvg);
+      const totalSep = accelSep + gyroSep;
+
+      let newAccelW = Math.min(0.85, Math.max(0.45, accelSep / totalSep));
+      if (!gyroAvailable) newAccelW = 1.0;
+      const newGyroW = Number((1 - newAccelW).toFixed(2));
+
+      // Persistencia sugerida en ms
+      const openDurAvg = openSamples.reduce((a, b) => a + b.durMs, 0) / openSamples.length;
+      const closeDurMin = Math.min(...closeSamples.map(s => s.durMs));
+      let suggestedHoldMs = Math.round(Math.max(30, Math.min(220, (openDurAvg + closeDurMin) / 2)));
+      suggestedHoldMs = Math.round(suggestedHoldMs / 10) * 10;
+
+      // Ciclo mínimo sugerido a partir de intervalos capturados
+      let intervals = [];
+      for (let i = 1; i < closeTimestamps.length; i++) {
+        intervals.push((closeTimestamps[i] - closeTimestamps[i - 1]) / 1000);
+      }
+      const medianCycle = intervals.length
+        ? intervals.slice().sort((a, b) => a - b)[Math.floor(intervals.length / 2)]
+        : parseFloat(minCycleRange.value);
+      const suggestedMinCycle = Math.min(30, Math.max(0.5, Number((medianCycle * 0.65).toFixed(1))));
+
+      suggestedProfile = {
+        threshold: suggestedThreshold,
+        holdMs: suggestedHoldMs,
+        minCycleSec: suggestedMinCycle,
+        accelWeight: Number(newAccelW.toFixed(2)),
+        gyroWeight: newGyroW,
+        overlapWarning: minClose <= maxOpen
+      };
+    }
+
+    refreshCalibrationUi();
+    saveProfile();
+  }
+
+  function refreshCalibrationUi() {
+    btnCalFloor.classList.toggle('done', floorAvg !== null);
+    btnCalFloor.textContent = floorAvg !== null ? `1. Reposo (${Math.round(floorAvg)}%)` : '1. Reposo (3s)';
+
+    btnCalOpen.classList.toggle('done', openSamples.length >= 2);
+    btnCalOpen.textContent = `2. Apertura (${openSamples.length}/2)`;
+
+    btnCalClose.classList.toggle('done', closeSamples.length >= 3);
+    btnCalClose.textContent = `3. Cierre (${closeSamples.length}/3)`;
+
+    const active = isRunning && floorCollectingUntil === 0;
+    btnCalFloor.disabled = !active;
+    btnCalOpen.disabled = !active || openSamples.length >= 2;
+    btnCalClose.disabled = !active || closeSamples.length >= 3;
+    btnApplyCal.disabled = !suggestedProfile;
+
+    if (suggestedProfile) {
+      const p = suggestedProfile;
+      calStatusBadge.textContent = p.overlapWarning ? 'Solapamiento' : 'Listo';
+      calStatusBadge.style.color = p.overlapWarning ? 'var(--warn)' : 'var(--accent)';
+      calSummary.innerHTML =
+        `Sugerido: <strong>Umbral ${p.threshold}%</strong> · <strong>Persistencia ${p.holdMs} ms</strong> · ` +
+        `<strong>Mín ${p.minCycleSec.toFixed(1)} s</strong> · Pesos <strong>${Math.round(p.accelWeight*100)}/${Math.round(p.gyroWeight*100)}</strong>.` +
+        (p.overlapWarning ? `<br><span style="color:var(--warn);">Aviso: apertura y cierre se solapan; revisa el apoyo lejos de la estampadora.</span>` : '');
+    } else {
+      calStatusBadge.textContent = (floorAvg !== null || openSamples.length || closeSamples.length) ? 'En progreso' : 'Sin calibrar';
+      calStatusBadge.style.color = 'var(--muted)';
+      calSummary.textContent =
+        `Piso: ${floorAvg !== null ? Math.round(floorAvg) + '%' : '--'} · ` +
+        `Aperturas: ${openSamples.length}/2 · Cierres: ${closeSamples.length}/3.`;
+    }
+  }
+
+  function saveProfile() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        accelWeight,
+        gyroWeight,
+        floorAvg,
+        openSamples,
+        closeSamples,
+        suggestedProfile,
+        threshold: parseInt(thresholdRange.value, 10),
+        holdMs: parseInt(holdMsRange.value, 10),
+        minCycleSec: parseFloat(minCycleRange.value)
+      }));
+    } catch (_) {}
+  }
+
+  function loadSavedProfile() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        refreshCalibrationUi();
+        return;
+      }
+      const data = JSON.parse(raw);
+      if (typeof data.accelWeight === 'number' && typeof data.gyroWeight === 'number') {
+        accelWeight = data.accelWeight;
+        gyroWeight = data.gyroWeight;
+        updateWeightsLabel();
+      }
+      if (typeof data.floorAvg === 'number') floorAvg = data.floorAvg;
+      if (Array.isArray(data.openSamples)) openSamples = data.openSamples;
+      if (Array.isArray(data.closeSamples)) closeSamples = data.closeSamples;
+      if (data.suggestedProfile) suggestedProfile = data.suggestedProfile;
+
+      if (typeof data.threshold === 'number') {
+        thresholdRange.value = data.threshold;
+        updateThresholdMarker();
+      }
+      if (typeof data.holdMs === 'number') {
+        holdMsRange.value = data.holdMs;
+        holdMsVal.textContent = data.holdMs + ' ms';
+      }
+      if (typeof data.minCycleSec === 'number') {
+        minCycleRange.value = data.minCycleSec.toFixed(1);
+        minCycleVal.textContent = data.minCycleSec.toFixed(1) + ' s';
+      }
+    } catch (_) {}
+    refreshCalibrationUi();
+  }
+
   function formatClock(dateObj) {
     return dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
@@ -301,6 +591,8 @@
     lastClosePerfTime = 0;
     lastCloseWallTime = null;
     aboveThresholdSince = null;
+    activeEventStartPerf = null;
+    activeEventPeak = 0;
     smoothedFusion = 0;
     cycleCount = 0;
     cyclesHistory = [];
@@ -347,6 +639,7 @@
         liveCycleElapsedEl.textContent = 'Esperando primer cierre para iniciar ciclo...';
       }
 
+      refreshCalibrationUi();
       startUiTicker();
       requestWakeLock();
     } catch (err) {
@@ -356,6 +649,7 @@
 
   function stopSensor() {
     isRunning = false;
+    floorCollectingUntil = 0;
     aboveThresholdSince = null;
     clearInterval(uiTimer);
     window.removeEventListener('devicemotion', onMotion);
@@ -369,6 +663,7 @@
     accelReadout.textContent = '0%';
     gyroReadout.textContent = '0%';
     pauseBanner.classList.remove('active');
+    refreshCalibrationUi();
     if (wakeLock) wakeLock.release();
   }
 
@@ -403,16 +698,19 @@
       gyroVal = Math.min(MAX_SCALE, rotMag * 2.5);
     }
 
-    // Fusión ponderada: acelerómetro como base y giroscopio como refuerzo/comparación
     const rawFusion = gyroAvailable
-      ? Math.min(MAX_SCALE, accelVal * 0.72 + gyroVal * 0.28)
+      ? Math.min(MAX_SCALE, accelVal * accelWeight + gyroVal * gyroWeight)
       : accelVal;
 
     smoothedFusion = smoothedFusion * 0.55 + rawFusion * 0.45;
     const fusionValue = Math.round(smoothedFusion);
 
-    accelReadout.textContent = Math.round(accelVal) + '%';
-    gyroReadout.textContent = gyroAvailable ? (Math.round(gyroVal) + '%') : 'N/A';
+    currentAccelVal = Math.round(accelVal);
+    currentGyroVal = gyroAvailable ? Math.round(gyroVal) : 0;
+    currentFusionVal = fusionValue;
+
+    accelReadout.textContent = currentAccelVal + '%';
+    gyroReadout.textContent = gyroAvailable ? (currentGyroVal + '%') : 'N/A';
 
     const barPercent = Math.min(100, (fusionValue / MAX_SCALE) * 100);
     meterFill.style.width = barPercent + '%';
@@ -424,14 +722,40 @@
       maxMarker.style.left = Math.min(100, (recordedMaxPeak / MAX_SCALE) * 100) + '%';
     }
 
+    const nowPerf = performance.now();
+
+    // Muestreo de reposo (3s)
+    if (floorCollectingUntil > 0) {
+      floorSamples.push(fusionValue);
+      if (nowPerf >= floorCollectingUntil) {
+        floorCollectingUntil = 0;
+        floorAvg = floorSamples.reduce((a, b) => a + b, 0) / floorSamples.length;
+        evaluateCalibration();
+      }
+    }
+
     const threshold = parseInt(thresholdRange.value, 10);
     const holdMs = parseInt(holdMsRange.value, 10);
     const minCycleMs = parseFloat(minCycleRange.value) * 1000;
-    const nowPerf = performance.now();
+
+    // Seguimiento de ventana de evento para calibración manual
+    if (fusionValue >= Math.max(15, (floorAvg ?? 0) + 12)) {
+      if (activeEventStartPerf === null) {
+        activeEventStartPerf = nowPerf;
+        activeEventPeak = fusionValue;
+        activeEventAccelPeak = currentAccelVal;
+        activeEventGyroPeak = currentGyroVal;
+      } else {
+        if (fusionValue > activeEventPeak) activeEventPeak = fusionValue;
+        if (currentAccelVal > activeEventAccelPeak) activeEventAccelPeak = currentAccelVal;
+        if (currentGyroVal > activeEventGyroPeak) activeEventGyroPeak = currentGyroVal;
+      }
+    } else if (activeEventStartPerf !== null && (nowPerf - activeEventStartPerf) > 180) {
+      activeEventStartPerf = null;
+      activeEventPeak = 0;
+    }
 
     const pastMinCycle = (lastClosePerfTime === 0) || ((nowPerf - lastClosePerfTime) >= minCycleMs);
-
-    // Confirmación cruzada suave: si hay giroscopio activo y el acelerómetro es bajo, exigir un mínimo de giro
     const crossCheckOk = !gyroAvailable || accelVal >= threshold * 0.55 || gyroVal >= threshold * 0.45;
 
     if (fusionValue >= threshold && crossCheckOk) {
